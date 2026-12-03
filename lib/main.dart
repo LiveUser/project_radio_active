@@ -1,8 +1,12 @@
+// ignore_for_file: use_build_context_synchronously
+
 import 'package:material_ui/material_ui.dart';
 import 'package:project_radio_active/admin_panel.dart';
+import 'package:project_radio_active/functions.dart';
 import 'package:project_radio_active/widgets.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const MyApp());
 }
 
@@ -72,6 +76,7 @@ class _AdminLoginState extends State<AdminLogin> {
           width: 200,
           child: TextField(
             controller: password,
+            obscureText: true,
             decoration: InputDecoration(
               border: OutlineInputBorder(),
               label: Text(
@@ -82,11 +87,21 @@ class _AdminLoginState extends State<AdminLogin> {
           ),
         ),
         GestureDetector(
-          onTap: (){
+          onTap: ()async{
             //TODO: Verify credentials and pass on to the next page
-            Navigator.push(context, MaterialPageRoute(
-              builder: (context) =>  AdminPanel(),
-            ));
+            try{
+              bool credentialsAreValid = await validCredentials(password: password.text);
+              if(credentialsAreValid){
+                Navigator.push(context, MaterialPageRoute(
+                  builder: (context) =>  AdminPanel(
+                    adminPassword: password.text,
+                  ),
+                ));
+              }
+            }catch(error){
+              //Do nothing
+              print(error);
+            }
           },
           child: Container(
             width: 200,
