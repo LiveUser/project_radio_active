@@ -1,7 +1,7 @@
 import 'package:bson/bson.dart';
 import 'package:http/http.dart';
 
-const String apiEndpoint = "http://0.0.0.0:8080/graphene";
+const String apiEndpoint = "https://man-well-sharply.ngrok-free.app/graphene";
 
 Future<bool> validCredentials({
   required String password,
