@@ -18,6 +18,11 @@ class AdminPanel extends StatefulWidget {
 class _AdminPanelState extends State<AdminPanel> {
   late Future<List<Map<String, dynamic>>> contestsFuture;
 
+  // Local copy of the admin password, so a successful "change password"
+  // takes effect immediately for all subsequent admin actions without
+  // relying on the parent rebuilding.
+  late String _adminPassword;
+
   // UUIDs currently being deleted (prevents double taps)
   final Set<String> deleting = {};
 
@@ -28,7 +33,17 @@ class _AdminPanelState extends State<AdminPanel> {
   @override
   void initState() {
     super.initState();
+    _adminPassword = widget.adminPassword;
     contestsFuture = getContests();
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // If the parent supplies a new password (e.g. after re-login), adopt it.
+    if (widget.adminPassword != oldWidget.adminPassword) {
+      _adminPassword = widget.adminPassword;
+    }
   }
 
   @override
@@ -58,6 +73,24 @@ class _AdminPanelState extends State<AdminPanel> {
     );
   }
 
+  Future<void> _openChangePasswordDialog() async {
+    final String? successMessage = await showDialog<String>(
+      context: context,
+      builder: (context) => _ChangePasswordDialog(
+        onPasswordChanged: (newPassword) {
+          _adminPassword = newPassword;
+        },
+      ),
+    );
+    if (!mounted || successMessage == null) return;
+    toastification.show(
+      context: context,
+      type: ToastificationType.success,
+      title: Text(successMessage),
+      autoCloseDuration: const Duration(seconds: 3),
+    );
+  }
+
   /// Filters by the search query (name or description) and sorts by start date.
   List<Map<String, dynamic>> _filterAndSort(List<Map<String, dynamic>> all) {
     final String q = searchQuery.trim().toLowerCase();
@@ -82,7 +115,7 @@ class _AdminPanelState extends State<AdminPanel> {
       context,
       MaterialPageRoute(
         builder: (context) => ContestCreator(
-          password: widget.adminPassword,
+          password: _adminPassword,
           existingContest: contest,
         ),
       ),
@@ -120,7 +153,7 @@ class _AdminPanelState extends State<AdminPanel> {
     setState(() => deleting.add(uuid));
     try {
       await deleteContest(
-        password: widget.adminPassword,
+        password: _adminPassword,
         uuid: uuid,
       );
       if (!mounted) return;
@@ -169,6 +202,11 @@ class _AdminPanelState extends State<AdminPanel> {
               color: Colors.redAccent,
             ),
             onPressed: () => setState(() => newestFirst = !newestFirst),
+          ),
+          IconButton(
+            tooltip: "Change admin password",
+            icon: const Icon(Icons.password),
+            onPressed: _openChangePasswordDialog,
           ),
         ],
       ),
@@ -314,6 +352,154 @@ class _AdminPanelState extends State<AdminPanel> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Modal dialog that collects the current password and a new password,
+/// calls [updateAdminPassword], and reports the new password back via
+/// [onPasswordChanged] once the server accepts the change.
+class _ChangePasswordDialog extends StatefulWidget {
+  const _ChangePasswordDialog({
+    required this.onPasswordChanged,
+  });
+
+  /// Invoked with the new password after it has been successfully
+  /// changed on the server.
+  final ValueChanged<String> onPasswordChanged;
+
+  @override
+  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  final TextEditingController _currentController = TextEditingController();
+  final TextEditingController _newController = TextEditingController();
+  final TextEditingController _confirmController = TextEditingController();
+
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _currentController.dispose();
+    _newController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    try {
+      final String message = await updateAdminPassword(
+        currentPassword: _currentController.text,
+        newPassword: _newController.text,
+      );
+      widget.onPasswordChanged(_newController.text);
+      if (!mounted) return;
+      Navigator.pop(context, message);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = error.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text("Change admin password"),
+      content: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                controller: _currentController,
+                obscureText: true,
+                enabled: !_submitting,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: "Current password",
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) => (value == null || value.isEmpty)
+                    ? "Enter your current password"
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _newController,
+                obscureText: true,
+                enabled: !_submitting,
+                decoration: const InputDecoration(
+                  labelText: "New password",
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return "Enter a new password";
+                  }
+                  if (value == _currentController.text) {
+                    return "New password must be different";
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _confirmController,
+                obscureText: true,
+                enabled: !_submitting,
+                decoration: const InputDecoration(
+                  labelText: "Confirm new password",
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) => value != _newController.text
+                    ? "Passwords do not match"
+                    : null,
+                onFieldSubmitted: (_) {
+                  if (!_submitting) _submit();
+                },
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: const TextStyle(color: Colors.redAccent),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.pop(context),
+          child: const Text("Cancel"),
+        ),
+        TextButton(
+          onPressed: _submitting ? null : _submit,
+          child: _submitting
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text("Change"),
+        ),
+      ],
     );
   }
 }
