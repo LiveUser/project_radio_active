@@ -6,6 +6,7 @@ import 'package:project_radio_active/functions.dart';
 import 'package:project_radio_active/widgets.dart';
 import 'package:toastification/toastification.dart';
 import 'contest_entries_page.dart';
+import 'contest_results.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,9 +26,14 @@ class MyApp extends StatelessWidget {
   }
 }
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -40,19 +46,31 @@ class HomePage extends StatelessWidget {
               // Wide screens: contests on the left, login on the right.
               // Narrow screens (phones): login on top, contests below.
               if (constraints.maxWidth >= 700) {
-                return const Row(
+                return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 20,
                   children: [
                     Expanded(child: Contests()),
-                    AdminLogin(),
+                    AdminLogin(
+                      reload: (){
+                        setState(() {
+                          
+                        });
+                      },
+                    ),
                   ],
                 );
               }
-              return const Column(
+              return Column(
                 spacing: 20,
                 children: [
-                  AdminLogin(),
+                  AdminLogin(
+                    reload: (){
+                      setState(() {
+                        
+                      });
+                    },
+                  ),
                   Expanded(child: Contests()),
                 ],
               );
@@ -188,7 +206,10 @@ class _ContestsState extends State<Contests> {
               }
             },
             child: FutureBuilder<List<Map<String, dynamic>>>(
-              future: contestsFuture,
+              future: ()async{
+                contestsFuture = getContests();
+                return contestsFuture;
+              }(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
                   return const Center(child: CircularProgressIndicator());
@@ -259,6 +280,28 @@ class _ContestsState extends State<Contests> {
                         subtitle: Text(
                           "${_formatDate(_toDate(contest["from"]))} - ${_formatDate(_toDate(contest["to"]))} local time",
                         ),
+                        leading: GestureDetector(
+                          onTap: (){
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => ContestResults(contestUUID: contest["uuid"]),
+                              ),
+                            );
+                          },
+                          child: Container(
+                            width: 50,
+                            height: 50,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.redAccent,
+                            ),
+                            child: Icon(
+                              Icons.analytics,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _openContest(contest),
                       ),
@@ -275,8 +318,11 @@ class _ContestsState extends State<Contests> {
 }
 
 class AdminLogin extends StatefulWidget {
-  const AdminLogin({super.key});
-
+  const AdminLogin({
+    super.key,
+    required this.reload,
+  });
+  final Function reload;
   @override
   State<AdminLogin> createState() => _AdminLoginState();
 }
@@ -318,6 +364,7 @@ class _AdminLoginState extends State<AdminLogin> {
             ),
           ),
         );
+        widget.reload();
       } else {
         _showError("Invalid password");
       }
