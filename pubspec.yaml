@@ -33,6 +33,9 @@ dependencies:
   material_ui: ^1.1.0
   http: ^1.6.0
   bson: ^5.0.8
+  toastification: ^3.2.2
+  file_picker: ^8.0.0
+  shared_preferences: ^2.2.0
 
 dev_dependencies:
   flutter_test:
