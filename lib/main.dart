@@ -150,6 +150,54 @@ class _ContestsState extends State<Contests> {
     );
   }
 
+  /// Shows the contest name, rules, and description in a dialog.
+  /// Falls back to a friendly placeholder when either field is blank.
+  void _showRulesAndDescription(
+    BuildContext context,
+    Map<String, dynamic> contest,
+  ) {
+    final String name = (contest["contestName"] ?? "Untitled").toString();
+    final String rules = (contest["rules"] ?? "").toString().trim();
+    final String description =
+        (contest["description"] ?? "").toString().trim();
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(name),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                "Rules",
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(rules.isEmpty ? "No rules provided." : rules),
+              const SizedBox(height: 16),
+              const Text(
+                "Description",
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(description.isEmpty
+                  ? "No description provided."
+                  : description),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("Close"),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSearchBar() {
     return Row(
       spacing: 10,
@@ -302,7 +350,20 @@ class _ContestsState extends State<Contests> {
                             ),
                           ),
                         ),
-                        trailing: const Icon(Icons.chevron_right),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: "Rules & description",
+                              icon: const Icon(Icons.info_outline),
+                              onPressed: () => _showRulesAndDescription(
+                                context,
+                                contest,
+                              ),
+                            ),
+                            const Icon(Icons.chevron_right),
+                          ],
+                        ),
                         onTap: () => _openContest(contest),
                       ),
                     );
