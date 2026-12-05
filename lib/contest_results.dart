@@ -32,6 +32,33 @@ const Map<String, num> _availableMultipliersCatalog = {
 };
 
 // ============================================================================
+// Log-checking policy (modelled on how CQ WW / WPX / ARRL-style adjudication
+// works). Tune these two values to match your contest's rules.
+// ============================================================================
+
+/// Penalty for each NIL ("not in log") or busted-call QSO, expressed in
+/// multiples of the rubric's `confirmed` points. The QSO itself is always
+/// removed. Contests differ (some use 0, some remove 1 extra QSO, some 2),
+/// so this is a policy knob.
+const int _nilPenaltyQsos = 1;
+
+/// Credit prefix / DXCC / zone / state / grid multipliers once per band
+/// (the usual contest convention) instead of once per contest.
+const bool _multipliersPerBand = true;
+
+/// Geographic factors describe a single QSO-value tier (same country,
+/// other continent, ...). Only the best applicable one is used per QSO,
+/// instead of stacking them.
+const List<String> _geographicKeys = [
+  "outOfContinent",
+  "outOfCountry",
+  "outOfRegion",
+  "sameContinent",
+  "sameCountry",
+  "sameRegion",
+];
+
+// ============================================================================
 // Support classification
 //
 // With the current entry schema (callSign, dateTime, band, mode, frequency —
@@ -187,6 +214,10 @@ class _ContestResultsState extends State<ContestResults> {
       0,
       (s, c) => s + c.validCount,
     );
+    final totalRemoved = analysis.contestants.fold<int>(
+      0,
+      (s, c) => s + c.removedCount,
+    );
 
     return [
       Text(contestName, style: Theme.of(context).textTheme.headlineSmall),
@@ -195,7 +226,8 @@ class _ContestResultsState extends State<ContestResults> {
       const SizedBox(height: 4),
       Text(
         "${analysis.contestants.length} contestants • "
-        "$totalConfirmed confirmed • $totalValid valid contacts • "
+        "$totalConfirmed verified • $totalValid in-window contacts • "
+        "$totalRemoved NIL/busted • "
         "±${analysis.toleranceMinutes} min tolerance",
         style: const TextStyle(color: Colors.black54),
       ),
@@ -235,9 +267,8 @@ class _ContestResultsState extends State<ContestResults> {
         .length;
     final totalMultiplierCount = orderedMultiplierKeys.length;
 
-    final num maxBase = scoring.rubric.values.fold<num>(0, (s, v) => s + v);
-    final num maxMultiplier =
-        scoring.multipliers.values.fold<num>(1, (s, v) => s * v);
+    final num maxBase = scoring.maxBasePerContact;
+    final num maxMultiplier = scoring.maxMultiplierPerContact;
     final num maxPerContact = maxBase * maxMultiplier;
 
     return Card(
@@ -322,7 +353,8 @@ class _ContestResultsState extends State<ContestResults> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        "Score = (Σ matching rubric) × (Π matching multipliers)",
+                        "Per QSO: (Σ matching rubric) × (Π matching multipliers)\n"
+                        "Score = Σ QSO scores − NIL/busted penalties",
                         style: TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 12,
@@ -332,7 +364,8 @@ class _ContestResultsState extends State<ContestResults> {
                       const SizedBox(height: 6),
                       Text(
                         "Theoretical max per contact "
-                        "(active rubric + multipliers only): "
+                        "(best case for a verified QSO, active rubric + "
+                        "multipliers only; one geographic tier): "
                         "${_formatScore(maxBase)} pts × "
                         "${_formatScore(maxMultiplier)}× "
                         "= ${_formatScore(maxPerContact)} pts",
@@ -341,6 +374,8 @@ class _ContestResultsState extends State<ContestResults> {
                           color: Colors.black54,
                         ),
                       ),
+                      const SizedBox(height: 8),
+                      const _CheckingRules(),
                       const SizedBox(height: 8),
                       const _SupportLegend(),
                     ],
@@ -408,7 +443,8 @@ class _ContestResultsState extends State<ContestResults> {
     }
 
     final String displayValue = unit == "×" ? "$value×" : "$value $unit";
-    final bool dim = !active || (count == 0 && support == _SupportStatus.unsupported);
+    final bool dim =
+        !active || (count == 0 && support == _SupportStatus.unsupported);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
@@ -469,8 +505,9 @@ class _ContestResultsState extends State<ContestResults> {
         ),
         subtitle: Text(
           "${_formatScore(contestant.score)} pts • "
-          "${contestant.confirmedCount} confirmed • "
+          "${contestant.confirmedCount} verified • "
           "${contestant.validCount} in window • "
+          "${contestant.removedCount} NIL/busted • "
           "${contestant.loggedCount} logged",
         ),
         trailing: const Icon(Icons.chevron_right),
@@ -507,7 +544,7 @@ class _ContestResultsState extends State<ContestResults> {
   }
 }
 
-/// Legend explaining the four status labels used in the scoring card.
+/// Legend explaining the status labels used in the scoring card.
 class _SupportLegend extends StatelessWidget {
   const _SupportLegend();
 
@@ -585,6 +622,90 @@ class _SupportLegend extends StatelessWidget {
   }
 }
 
+/// Explains how each logged contact is classified.
+class _CheckingRules extends StatelessWidget {
+  const _CheckingRules();
+
+  @override
+  Widget build(BuildContext context) {
+    Widget row(String label, String description) => Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 120,
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.black54,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  description,
+                  style: const TextStyle(fontSize: 11, color: Colors.black45),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          "Log checking",
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: Colors.black54,
+            letterSpacing: 0.8,
+          ),
+        ),
+        const SizedBox(height: 4),
+        row(
+          "verified",
+          "Both stations logged the QSO: same band, same mode group "
+          "(CW / phone / digital), times within tolerance. Earns the "
+          "`confirmed` rubric.",
+        ),
+        row(
+          "unchecked",
+          "The worked station submitted no log, so it can't be cross-checked. "
+          "Accepted and earns the `unconfirmed` rubric.",
+        ),
+        row(
+          "NIL",
+          "The worked station submitted a log but has no matching QSO. "
+          "Removed, plus a penalty of $_nilPenaltyQsos × `confirmed` points.",
+        ),
+        row(
+          "busted",
+          "A station with a nearly identical call (1 character off) logged "
+          "this exact QSO with you. Removed, same penalty as NIL.",
+        ),
+        row(
+          "duplicate",
+          "Same station, band and mode group already logged earlier. "
+          "The earliest QSO counts; later ones are removed.",
+        ),
+        row(
+          "multipliers",
+          _multipliersPerBand
+              ? "Prefix, DXCC, zone, state and grid multipliers count once "
+                  "per band, on the first accepted QSO."
+              : "Prefix, DXCC, zone, state and grid multipliers count once "
+                  "per contest, on the first accepted QSO.",
+        ),
+      ],
+    );
+  }
+}
+
 // ============================================================================
 // _ContestantLogsPage
 // ============================================================================
@@ -613,6 +734,8 @@ class _ContestantLogsPage extends StatelessWidget {
 
     final confirmed = entries.where((e) => e.inWindow && e.confirmed).length;
     final valid = entries.where((e) => e.inWindow).length;
+    final removed =
+        entries.where((e) => e.inWindow && (e.isNil || e.isBusted)).length;
     final score = entries.fold<num>(0, (s, e) => s + e.points);
 
     return Scaffold(
@@ -626,8 +749,9 @@ class _ContestantLogsPage extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            "${_formatScore(score)} pts • $confirmed confirmed • "
-            "$valid in window • ${entries.length} logged",
+            "${_formatScore(score)} pts • $confirmed verified • "
+            "$valid in window • $removed NIL/busted • "
+            "${entries.length} logged",
             style: const TextStyle(color: Colors.black54),
           ),
           const SizedBox(height: 4),
@@ -654,7 +778,11 @@ class _ContestantLogsPage extends StatelessWidget {
     final Color color;
     final String label;
 
-    if (!entry.inWindow) {
+    if (entry.invalidCall) {
+      icon = Icons.block;
+      color = Colors.grey;
+      label = "Invalid call";
+    } else if (!entry.inWindow) {
       icon = Icons.block;
       color = Colors.grey;
       label = "Out of window";
@@ -662,14 +790,22 @@ class _ContestantLogsPage extends StatelessWidget {
       icon = Icons.copy;
       color = Colors.grey;
       label = "Duplicate";
+    } else if (entry.isBusted) {
+      icon = Icons.report_problem_outlined;
+      color = Colors.red;
+      label = "Busted call";
+    } else if (entry.isNil) {
+      icon = Icons.cancel_outlined;
+      color = Colors.red;
+      label = "Not in log";
     } else if (entry.confirmed) {
       icon = Icons.check_circle;
       color = Colors.green;
-      label = "Confirmed";
+      label = "Verified";
     } else {
       icon = Icons.help_outline;
       color = Colors.orange;
-      label = "Unconfirmed";
+      label = "Unchecked";
     }
 
     final details = [
@@ -680,9 +816,9 @@ class _ContestantLogsPage extends StatelessWidget {
     ];
 
     final badges = <Widget>[];
-    for (final key in scoring.multipliers.keys) {
-      if (scoring.multiplierApplies(key, entry)) {
-        badges.add(_badge(_humanizeKey(key), Colors.purple));
+    if (entry.counted) {
+      for (final m in scoring.appliedMultipliers(entry)) {
+        badges.add(_badge(_humanizeKey(m.key), Colors.purple));
       }
     }
 
@@ -948,12 +1084,34 @@ class _Entry {
   final String? cqZone;
   final String? ituZone;
 
+  /// Call signs with operating suffixes (/P, /M, ...) stripped, so
+  /// `W1ABC/P` and `W1ABC` compare equal.
+  late final String workedKey = _normalizeCall(workedCallSign);
+  late final String ownerKey = _normalizeCall(ownerCallSign);
+
+  late final String bandKey = band.toLowerCase();
+
+  /// USB/LSB folded into SSB.
+  late final String modeCanon = _canonicalMode(mode);
+
+  /// CW / PHONE / DIGITAL grouping used for cross-checking and dupes.
+  late final String modeFamily = _modeFamily(mode);
+
   late _CallInfo workedInfo;
   late _CallInfo ownerInfo;
 
   bool inWindow = false;
+
+  /// Cross-checked: the other station logged a matching QSO.
   bool confirmed = false;
   bool isDuplicate = false;
+
+  /// Worked station submitted a log but has no matching QSO.
+  bool isNil = false;
+
+  /// A station with a 1-character-different call logged this QSO with us.
+  bool isBusted = false;
+  String? bustedAs;
 
   bool uniqueCallSign = false;
   bool uniqueBand = false;
@@ -979,6 +1137,12 @@ class _Entry {
   bool outOfITUZone = false;
 
   num points = 0;
+
+  /// Blank call, or a QSO with yourself.
+  bool get invalidCall => workedKey.isEmpty || workedKey == ownerKey;
+
+  /// Accepted for scoring: in window, not a dupe, not NIL/busted.
+  bool get counted => inWindow && !isDuplicate && !isNil && !isBusted;
 
   String? get resolvedPowerTag {
     if (power != null) {
@@ -1023,6 +1187,9 @@ class _Contestant {
   int get confirmedCount =>
       entries.where((e) => e.inWindow && e.confirmed).length;
   int get validCount => entries.where((e) => e.inWindow).length;
+  int get removedCount => entries
+      .where((e) => e.inWindow && !e.isDuplicate && (e.isNil || e.isBusted))
+      .length;
   int get loggedCount => entries.length;
 }
 
@@ -1071,12 +1238,40 @@ class _ScoringConfig {
     return _ScoringConfig(rubric: rubric, multipliers: multipliers);
   }
 
+  /// Points removed for a NIL or busted QSO.
+  num penaltyFor(_Entry entry) {
+    if (!entry.inWindow || entry.isDuplicate) return 0;
+    if (!entry.isNil && !entry.isBusted) return 0;
+    return _nilPenaltyQsos * (rubric["confirmed"] ?? 0);
+  }
+
+  /// Multipliers that apply to this QSO. Geographic tiers don't stack: only
+  /// the best one is kept.
+  List<MapEntry<String, num>> appliedMultipliers(_Entry entry) {
+    final result = <MapEntry<String, num>>[];
+    MapEntry<String, num>? geo;
+    for (final m in multipliers.entries) {
+      if (!multiplierApplies(m.key, entry)) continue;
+      if (_geographicKeys.contains(m.key)) {
+        if (geo == null || m.value > geo.value) geo = m;
+      } else {
+        result.add(m);
+      }
+    }
+    if (geo != null) result.insert(0, geo);
+    return result;
+  }
+
   num pointsFor(_Entry entry) {
+    if (entry.invalidCall) return 0;
     if (!entry.inWindow) {
       return rubric["outOfWindow"] ?? 0;
     }
     if (entry.isDuplicate) {
       return rubric["duplicate"] ?? 0;
+    }
+    if (entry.isNil || entry.isBusted) {
+      return -penaltyFor(entry);
     }
 
     num base = 0;
@@ -1084,13 +1279,18 @@ class _ScoringConfig {
       if (rubricApplies(r.key, entry)) base += r.value;
     }
     num mult = 1;
-    for (final m in multipliers.entries) {
-      if (multiplierApplies(m.key, entry)) mult *= m.value;
+    for (final m in appliedMultipliers(entry)) {
+      mult *= m.value;
     }
     return base * mult;
   }
 
   _EntryScoreBreakdown breakdownFor(_Entry entry) {
+    if (entry.invalidCall) {
+      return _EntryScoreBreakdown.skipped(
+        "Invalid contact: blank call sign or a QSO with yourself. Not scored.",
+      );
+    }
     if (!entry.inWindow) {
       final num override = rubric["outOfWindow"] ?? 0;
       return _EntryScoreBreakdown.skipped(
@@ -1107,8 +1307,21 @@ class _ScoringConfig {
         override > 0
             ? "Duplicate. The rubric's `duplicate` entry awards "
                 "${_formatScore(override)} pt to duplicates."
-            : "Duplicate contact — an earlier log with the same call sign, "
-                "band, and mode already counted. Duplicates score 0.",
+            : "Duplicate contact — an earlier QSO with the same station, "
+                "band and mode group already counted. Duplicates score 0.",
+      );
+    }
+
+    if (entry.isBusted || entry.isNil) {
+      final pen = _formatScore(penaltyFor(entry));
+      return _EntryScoreBreakdown.skipped(
+        entry.isBusted
+            ? "Busted call. ${entry.bustedAs} logged this exact QSO with "
+                "${entry.ownerCallSign}, so ${entry.workedCallSign} looks "
+                "like a copy error. QSO removed, penalty −$pen pt."
+            : "Not in log. ${entry.workedCallSign} submitted a log with no "
+                "matching QSO (band, mode group and time within tolerance). "
+                "QSO removed, penalty −$pen pt.",
       );
     }
 
@@ -1116,10 +1329,7 @@ class _ScoringConfig {
     for (final r in rubric.entries) {
       if (rubricApplies(r.key, entry)) rubricItems.add(r);
     }
-    final multiplierItems = <MapEntry<String, num>>[];
-    for (final m in multipliers.entries) {
-      if (multiplierApplies(m.key, entry)) multiplierItems.add(m);
-    }
+    final multiplierItems = appliedMultipliers(entry);
 
     final baseSum = rubricItems.fold<num>(0, (s, e) => s + e.value);
     final multProduct = multiplierItems.fold<num>(1, (s, e) => s * e.value);
@@ -1136,16 +1346,16 @@ class _ScoringConfig {
   bool rubricApplies(String key, _Entry entry) {
     final k = key.toLowerCase();
 
-    if (k == "confirmed") return entry.confirmed;
-    if (k == "unconfirmed") return !entry.confirmed;
+    if (k == "confirmed") return entry.counted && entry.confirmed;
+    if (k == "unconfirmed") return entry.counted && !entry.confirmed;
     if (k == "duplicate") return entry.isDuplicate;
     if (k == "outofwindow") return !entry.inWindow;
 
     if (k.startsWith("band:")) {
-      return entry.band.toLowerCase() == k.substring(5).trim();
+      return entry.bandKey == k.substring(5).trim();
     }
     if (k.startsWith("mode:")) {
-      return entry.mode.toLowerCase() == k.substring(5).trim();
+      return entry.modeCanon.toLowerCase() == k.substring(5).trim();
     }
 
     if (k == "qrp") return entry.resolvedPowerTag == "qrp";
@@ -1204,29 +1414,67 @@ class _ScoringConfig {
   }
 
   Map<String, int> rubricTriggerCounts(List<_Entry> entries) {
-    final counts = <String, int>{};
-    for (final key in rubric.keys) {
-      counts[key] = 0;
+    final counts = {for (final k in rubric.keys) k: 0};
+    void bump(String k) {
+      if (counts.containsKey(k)) counts[k] = counts[k]! + 1;
     }
-    for (final entry in entries) {
+
+    for (final e in entries) {
+      if (e.invalidCall) continue;
+      if (!e.inWindow) {
+        bump("outOfWindow");
+        continue;
+      }
+      if (e.isDuplicate) {
+        bump("duplicate");
+        continue;
+      }
+      if (!e.counted) continue; // NIL / busted
       for (final key in rubric.keys) {
-        if (rubricApplies(key, entry)) counts[key] = counts[key]! + 1;
+        if (key == "duplicate" || key == "outOfWindow") continue;
+        if (rubricApplies(key, e)) bump(key);
       }
     }
     return counts;
   }
 
   Map<String, int> multiplierTriggerCounts(List<_Entry> entries) {
-    final counts = <String, int>{};
-    for (final key in multipliers.keys) {
-      counts[key] = 0;
-    }
-    for (final entry in entries) {
-      for (final key in multipliers.keys) {
-        if (multiplierApplies(key, entry)) counts[key] = counts[key]! + 1;
+    final counts = {for (final k in multipliers.keys) k: 0};
+    for (final e in entries) {
+      if (!e.counted) continue;
+      for (final m in appliedMultipliers(e)) {
+        counts[m.key] = (counts[m.key] ?? 0) + 1;
       }
     }
     return counts;
+  }
+
+  /// Best-case base points for one scoring contact, respecting which
+  /// rubric groups are mutually exclusive.
+  num get maxBasePerContact {
+    num group(Iterable<String> keys) =>
+        _maxOf(keys.where(rubric.containsKey).map((k) => rubric[k]!));
+    return group(["confirmed", "unconfirmed"]) +
+        group(rubric.keys.where((k) => k.startsWith("band:"))) +
+        group(rubric.keys.where((k) => k.startsWith("mode:"))) +
+        group(["qrp", "qro"]) +
+        group(["portable", "mobile", "field"]);
+  }
+
+  /// Best-case multiplier product: the single best geographic tier, and no
+  /// multipliers that can never fire.
+  num get maxMultiplierPerContact {
+    num product = 1;
+    final geo = _maxOf(
+      _geographicKeys.where(multipliers.containsKey).map((k) => multipliers[k]!),
+    );
+    if (geo > 1) product *= geo;
+    for (final e in multipliers.entries) {
+      if (_geographicKeys.contains(e.key)) continue;
+      if (_multiplierStatusOf(e.key) == _SupportStatus.unsupported) continue;
+      if (e.value > 1) product *= e.value;
+    }
+    return product;
   }
 }
 
@@ -1256,6 +1504,7 @@ class _ContestAnalysis {
     final windowStart = fromUtc.subtract(Duration(minutes: toleranceMinutes));
     final windowEnd = toUtc.add(Duration(minutes: toleranceMinutes));
 
+    // 1. Parse (entries sorted chronologically so "first" means first in time)
     final contestants = <_Contestant>[];
     for (final rawContestant in _asMapList(records["contestants"])) {
       final callSign = (rawContestant["callSign"] ?? "").toString().trim();
@@ -1263,8 +1512,7 @@ class _ContestAnalysis {
 
       for (final rawEntry in _asMapList(rawContestant["entries"])) {
         final whenUtc = _parseUtcDate(rawEntry["dateTime"]);
-        final workedCallSign =
-            (rawEntry["callSign"] ?? "").toString().trim();
+        final workedCallSign = (rawEntry["callSign"] ?? "").toString().trim();
 
         final entry = _Entry(
           uuid: (rawEntry["uuid"] ?? "").toString(),
@@ -1286,81 +1534,100 @@ class _ContestAnalysis {
 
         entry.workedInfo = _inferCallInfo(workedCallSign);
         entry.ownerInfo = _inferCallInfo(callSign);
-
         entry.inWindow = !whenUtc.isBefore(windowStart) &&
             !whenUtc.isAfter(windowEnd) &&
-            workedCallSign.isNotEmpty &&
-            workedCallSign.toUpperCase() != callSign.toUpperCase();
-
+            !entry.invalidCall;
         entries.add(entry);
       }
 
+      entries.sort((a, b) => a.whenUtc.compareTo(b.whenUtc));
       contestants.add(_Contestant(callSign: callSign, entries: entries));
     }
 
-    final index = <String, Map<String, List<_Entry>>>{};
-    for (final contestant in contestants) {
-      final byWorked = <String, List<_Entry>>{};
-      for (final entry in contestant.entries) {
-        if (entry.workedCallSign.isEmpty) continue;
-        byWorked
-            .putIfAbsent(entry.workedCallSign.toUpperCase(), () => [])
-            .add(entry);
+    // 2. Duplicates: same station + band + mode group, earliest QSO counts.
+    for (final c in contestants) {
+      final seen = <String>{};
+      for (final e in c.entries) {
+        if (!e.inWindow) continue;
+        final key = "${e.workedKey}|${e.bandKey}|${e.modeFamily}";
+        if (!seen.add(key)) e.isDuplicate = true;
       }
-      index[contestant.callSign.toUpperCase()] = byWorked;
+    }
+
+    // 3. Cross-check logs.
+    //    Index: logging station -> worked station -> its eligible entries.
+    final byOwner = <String, Map<String, List<_Entry>>>{};
+    for (final c in contestants) {
+      final byWorked =
+          byOwner.putIfAbsent(_normalizeCall(c.callSign), () => {});
+      for (final e in c.entries) {
+        if (!e.inWindow || e.isDuplicate) continue;
+        byWorked.putIfAbsent(e.workedKey, () => []).add(e);
+      }
     }
 
     final toleranceSeconds = toleranceMinutes * 60;
-    for (final contestant in contestants) {
-      for (final entry in contestant.entries) {
-        if (entry.workedCallSign.isEmpty) continue;
-        if (entry.workedCallSign.toUpperCase() ==
-            entry.ownerCallSign.toUpperCase()) {
-          continue;
-        }
-        final partnerLog = index[entry.workedCallSign.toUpperCase()];
-        if (partnerLog == null) continue;
-        final candidates = partnerLog[entry.ownerCallSign.toUpperCase()];
+    bool compatible(_Entry a, _Entry b) =>
+        a.bandKey == b.bandKey &&
+        a.modeFamily == b.modeFamily &&
+        a.whenUtc.difference(b.whenUtc).inSeconds.abs() <= toleranceSeconds;
+
+    // 3a. Match QSO pairs, closest in time first, strictly one-to-one.
+    final pairs = <({_Entry a, _Entry b, int delta})>[];
+    for (final c in contestants) {
+      for (final e in c.entries) {
+        if (!e.inWindow || e.isDuplicate) continue;
+        final candidates = byOwner[e.workedKey]?[e.ownerKey];
         if (candidates == null) continue;
-        for (final c in candidates) {
-          if (!c.inWindow) continue;
-          final delta = c.whenUtc.difference(entry.whenUtc).inSeconds.abs();
-          if (delta <= toleranceSeconds) {
-            entry.confirmed = true;
-            c.confirmed = true;
+        for (final p in candidates) {
+          if (!compatible(e, p)) continue;
+          pairs.add((
+            a: e,
+            b: p,
+            delta: e.whenUtc.difference(p.whenUtc).inSeconds.abs(),
+          ));
+        }
+      }
+    }
+    pairs.sort((x, y) => x.delta.compareTo(y.delta));
+    for (final p in pairs) {
+      if (p.a.confirmed || p.b.confirmed) continue;
+      p.a.confirmed = true;
+      p.b.confirmed = true;
+    }
+
+    // 3b. Classify what's left: busted call, NIL, or unchecked (the worked
+    //     station sent no log, so the QSO is accepted but unverified).
+    final logKeys = byOwner.keys.toSet();
+    for (final c in contestants) {
+      for (final e in c.entries) {
+        if (!e.inWindow || e.isDuplicate || e.confirmed) continue;
+
+        String? bustedAs;
+        for (final other in byOwner.entries) {
+          if (!_withinOneEdit(e.workedKey, other.key)) continue;
+          final candidates = other.value[e.ownerKey];
+          if (candidates == null) continue;
+          if (candidates.any((p) => !p.confirmed && compatible(e, p))) {
+            bustedAs = other.key;
             break;
           }
         }
-      }
-    }
 
-    for (final contestant in contestants) {
-      final seen = <String>{};
-      for (final entry in contestant.entries) {
-        if (!entry.inWindow) continue;
-        final key = "${entry.workedCallSign.toUpperCase()}|"
-            "${entry.band.toLowerCase()}|"
-            "${entry.mode.toLowerCase()}";
-        if (seen.contains(key)) {
-          entry.isDuplicate = true;
-        } else {
-          seen.add(key);
+        if (bustedAs != null) {
+          e.isBusted = true;
+          e.bustedAs = bustedAs;
+        } else if (logKeys.contains(e.workedKey)) {
+          e.isNil = true;
         }
       }
     }
 
-    final workedCount = <String, int>{};
-    for (final contestant in contestants) {
-      for (final entry in contestant.entries) {
-        if (!entry.inWindow) continue;
-        final key = entry.workedCallSign.toUpperCase();
-        workedCount[key] = (workedCount[key] ?? 0) + 1;
-      }
-    }
-
-    for (final contestant in contestants) {
-      final bandCount = <String, int>{};
-      final modeCount = <String, int>{};
+    // 4. First-time flags + geography (accepted QSOs only).
+    for (final c in contestants) {
+      final seenCall = <String>{};
+      final seenBand = <String>{};
+      final seenMode = <String>{};
       final seenPrefix = <String>{};
       final seenState = <String>{};
       final seenCQZone = <String>{};
@@ -1368,95 +1635,87 @@ class _ContestAnalysis {
       final seenDXCC = <String>{};
       final seenGrid = <String>{};
 
-      for (final entry in contestant.entries) {
-        if (!entry.inWindow) continue;
-        bandCount[entry.band.toLowerCase()] =
-            (bandCount[entry.band.toLowerCase()] ?? 0) + 1;
-        modeCount[entry.mode.toLowerCase()] =
-            (modeCount[entry.mode.toLowerCase()] ?? 0) + 1;
-      }
+      for (final e in c.entries) {
+        if (!e.counted) continue;
 
-      for (final entry in contestant.entries) {
-        if (!entry.inWindow) continue;
+        String scoped(String v) => _multipliersPerBand ? "${e.bandKey}|$v" : v;
 
-        entry.uniqueCallSign =
-            (workedCount[entry.workedCallSign.toUpperCase()] ?? 0) == 1;
-        entry.uniqueBand = (bandCount[entry.band.toLowerCase()] ?? 0) == 1;
-        entry.uniqueMode = (modeCount[entry.mode.toLowerCase()] ?? 0) == 1;
+        e.uniqueCallSign = seenCall.add(e.workedKey);
+        e.uniqueBand = seenBand.add(e.bandKey);
+        e.uniqueMode = seenMode.add(e.modeCanon);
 
-        final prefix = entry.workedInfo.prefix;
-        if (prefix.isNotEmpty) {
-          entry.newPrefix = seenPrefix.add(prefix);
-        }
+        final prefix = _wpxPrefix(e.workedKey);
+        if (prefix.isNotEmpty) e.newPrefix = seenPrefix.add(scoped(prefix));
 
-        final st = entry.state ?? entry.workedInfo.state;
+        final st = e.state ?? e.workedInfo.state;
         if (st != null && st.isNotEmpty) {
-          entry.newState = seenState.add(st);
-          entry.newProvince = entry.newState;
+          e.newState = seenState.add(scoped(st));
+          e.newProvince = e.newState;
         }
 
-        final cq = entry.cqZone ?? entry.workedInfo.cqZone;
-        final itu = entry.ituZone ?? entry.workedInfo.ituZone;
+        final cq = e.cqZone ?? e.workedInfo.cqZone;
+        final itu = e.ituZone ?? e.workedInfo.ituZone;
         if (cq != null && cq.isNotEmpty) {
-          entry.newCQZone = seenCQZone.add(cq);
+          e.newCQZone = seenCQZone.add(scoped(cq));
         }
         if (itu != null && itu.isNotEmpty) {
-          entry.newITUZone = seenITUZone.add(itu);
+          e.newITUZone = seenITUZone.add(scoped(itu));
         }
-        entry.newZone = entry.newCQZone || entry.newITUZone;
+        e.newZone = e.newCQZone || e.newITUZone;
 
-        final dxcc = entry.dxccEntity ?? entry.workedInfo.dxcc;
+        final dxcc = e.dxccEntity ?? e.workedInfo.dxcc;
         if (dxcc.isNotEmpty && dxcc != "Unknown") {
-          entry.newDXCC = seenDXCC.add(dxcc);
+          e.newDXCC = seenDXCC.add(scoped(dxcc));
         }
 
-        final grid = entry.gridSquare;
+        final grid = e.gridSquare;
         if (grid != null && grid.isNotEmpty) {
-          entry.newGridSquare = seenGrid.add(grid);
+          e.newGridSquare = seenGrid.add(scoped(grid));
         }
 
-        final ownerC = entry.ownerInfo.country;
-        final workedC = entry.workedInfo.country;
+        final ownerC = e.ownerInfo.country;
+        final workedC = e.workedInfo.country;
         if (ownerC != "Unknown" && workedC != "Unknown") {
-          entry.outOfCountry = ownerC != workedC;
-          entry.sameCountry = ownerC == workedC;
+          e.outOfCountry = ownerC != workedC;
+          e.sameCountry = ownerC == workedC;
         }
 
-        final ownerCont = entry.ownerInfo.continent;
-        final workedCont = entry.workedInfo.continent;
+        final ownerCont = e.ownerInfo.continent;
+        final workedCont = e.workedInfo.continent;
         if (ownerCont != "??" && workedCont != "??") {
-          entry.outOfContinent = ownerCont != workedCont;
-          entry.sameContinent = ownerCont == workedCont;
+          e.outOfContinent = ownerCont != workedCont;
+          e.sameContinent = ownerCont == workedCont;
         }
-        entry.outOfRegion = entry.outOfContinent;
-        entry.sameRegion = entry.sameContinent;
+        e.outOfRegion = e.outOfContinent;
+        e.sameRegion = e.sameContinent;
 
-        final ownerDxcc = entry.ownerInfo.dxcc;
+        final ownerDxcc = e.ownerInfo.dxcc;
         if (ownerDxcc != "Unknown" && dxcc.isNotEmpty && dxcc != "Unknown") {
-          entry.outOfDXCC = ownerDxcc != dxcc;
+          e.outOfDXCC = ownerDxcc != dxcc;
         }
 
-        final ownerCq = entry.ownerInfo.cqZone;
-        final ownerItu = entry.ownerInfo.ituZone;
+        final ownerCq = e.ownerInfo.cqZone;
+        final ownerItu = e.ownerInfo.ituZone;
         if (ownerCq != null &&
             ownerCq.isNotEmpty &&
             cq != null &&
             cq.isNotEmpty) {
-          entry.outOfCQZone = ownerCq != cq;
+          e.outOfCQZone = ownerCq != cq;
         }
         if (ownerItu != null &&
             ownerItu.isNotEmpty &&
             itu != null &&
             itu.isNotEmpty) {
-          entry.outOfITUZone = ownerItu != itu;
+          e.outOfITUZone = ownerItu != itu;
         }
       }
     }
 
+    // 5. Score + rank
     final scoring = _ScoringConfig.fromRecords(records);
-    for (final contestant in contestants) {
-      for (final entry in contestant.entries) {
-        entry.points = scoring.pointsFor(entry);
+    for (final c in contestants) {
+      for (final e in c.entries) {
+        e.points = scoring.pointsFor(e);
       }
     }
 
@@ -1510,16 +1769,112 @@ class _CallInfo {
   );
 }
 
+const Set<String> _operatingSuffixes = {"P", "M", "MM", "AM", "QRP", "F"};
+
 List<String> _extractCallSuffixes(String callSign) {
   final parts = callSign.toUpperCase().split("/");
   if (parts.length < 2) return const [];
   final result = <String>[];
   for (var i = 1; i < parts.length; i++) {
     final p = parts[i].trim();
-    if (["P", "M", "MM", "AM", "QRP", "F"].contains(p)) result.add(p);
+    if (_operatingSuffixes.contains(p)) result.add(p);
   }
   return result;
 }
+
+/// Strips /P, /M, /MM, /AM, /QRP, /F so W1ABC/P matches W1ABC.
+String _normalizeCall(String raw) {
+  final parts = raw
+      .toUpperCase()
+      .split("/")
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (parts.isEmpty) return "";
+  return [
+    parts.first,
+    ...parts.skip(1).where((p) => !_operatingSuffixes.contains(p)),
+  ].join("/");
+}
+
+/// WPX-style prefix: K1, KH6, 9A1, 2E0...
+String _wpxPrefix(String call) {
+  final base = call.toUpperCase().split("/").first;
+  final m = RegExp(r'^(?:[0-9][A-Z]+[0-9]|[A-Z]+[0-9])').firstMatch(base);
+  return m?.group(0) ?? "";
+}
+
+/// USB/LSB are the same mode as SSB for contest purposes.
+String _canonicalMode(String mode) {
+  final m = mode.toUpperCase().trim();
+  if (m == "USB" || m == "LSB") return "SSB";
+  return m;
+}
+
+/// Contests cross-check and dupe by mode group, not exact mode.
+String _modeFamily(String mode) {
+  final m = _canonicalMode(mode);
+  switch (m) {
+    case "CW":
+      return "CW";
+    case "SSB":
+    case "AM":
+    case "FM":
+    case "PHONE":
+      return "PHONE";
+    case "RTTY":
+    case "PSK31":
+    case "PSK63":
+    case "FT8":
+    case "FT4":
+    case "JT65":
+    case "JS8":
+    case "MFSK":
+    case "DIGI":
+    case "DATA":
+      return "DIGITAL";
+    default:
+      return m;
+  }
+}
+
+/// True when [a] and [b] differ by exactly one substitution, insertion,
+/// deletion or adjacent transposition (the usual "busted call" test).
+bool _withinOneEdit(String a, String b) {
+  if (a == b) return false;
+  final la = a.length;
+  final lb = b.length;
+  if ((la - lb).abs() > 1) return false;
+  var i = 0;
+  var j = 0;
+  var edits = 0;
+  while (i < la && j < lb) {
+    if (a[i] == b[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (++edits > 1) return false;
+    if (la == lb) {
+      if (i + 1 < la && a[i] == b[j + 1] && a[i + 1] == b[j]) {
+        i += 2;
+        j += 2;
+      } else {
+        i++;
+        j++;
+      }
+    } else if (la > lb) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  edits += (la - i) + (lb - j);
+  return edits == 1;
+}
+
+num _maxOf(Iterable<num> values) =>
+    values.fold<num>(0, (a, b) => b > a ? b : a);
 
 _CallInfo _inferCallInfo(String raw) {
   final basePart = raw.toUpperCase().split("/").first;
@@ -1560,8 +1915,8 @@ _CallInfo _inferCallInfo(String raw) {
     );
   }
 
-  if (RegExp(r'^[AKWN][0-9]').hasMatch(cs) ||
-      RegExp(r'^[AKWN][A-Z][0-9]').hasMatch(cs)) {
+  // US (was matching A4/A6/A7... as United States)
+  if (RegExp(r'^(?:[KNW][A-Z]?|A[A-L])[0-9]').hasMatch(cs)) {
     return const _CallInfo(
       country: "United States",
       continent: "NA",
@@ -1623,7 +1978,8 @@ _CallInfo _inferCallInfo(String raw) {
       prefix: prefix,
     );
   }
-  if (first == 'J' || RegExp(r'^[78][A-Z]').hasMatch(prefix)) {
+  // Japan (was matching J3, J6, 7X, 8A...)
+  if (RegExp(r'^(?:J[A-S]|[78][J-N])').hasMatch(prefix)) {
     return _CallInfo(
       country: "Japan",
       continent: "AS",
@@ -1701,7 +2057,8 @@ _CallInfo _inferCallInfo(String raw) {
       prefix: prefix,
     );
   }
-  if (RegExp(r'^[RU][A-Z0-9]').hasMatch(prefix)) {
+  // Russia (was matching Ukraine/Kazakhstan/Uzbekistan U*)
+  if (RegExp(r'^(?:R[A-Z0-9]|U[A-I])').hasMatch(prefix)) {
     return _CallInfo(
       country: "Russia",
       continent: "EU",
@@ -1779,5 +2136,8 @@ String _formatFrequency(dynamic v) {
 
 String _formatScore(num s) {
   if (s == s.roundToDouble()) return s.toInt().toString();
-  return s.toStringAsFixed(1);
+  return s
+      .toStringAsFixed(2)
+      .replaceFirst(RegExp(r'0+$'), '')
+      .replaceFirst(RegExp(r'\.$'), '');
 }
