@@ -1,7 +1,8 @@
 import 'package:bson/bson.dart';
 import 'package:http/http.dart';
 
-const String apiEndpoint = "https://man-well-sharply.ngrok-free.app/graphene";
+//const String apiEndpoint = "https://man-well-sharply.ngrok-free.app/graphene";
+const String apiEndpoint = "http://0.0.0.0:8080/graphene";
 
 Future<bool> validCredentials({
   required String password,
@@ -146,6 +147,8 @@ Future<String> addContest({
   required int toleranceInMinutes,
   required String rules,
   required String description,
+  required Map<String, dynamic> rubric,
+  required Map<String, dynamic> multipliers,
 }) async {
   Uri url = Uri.parse(apiEndpoint);
 
@@ -158,6 +161,8 @@ Future<String> addContest({
       "toleranceInMinutes": toleranceInMinutes,
       "rules": rules,
       "description": description,
+      "rubric": rubric,
+      "multipliers": multipliers,
     },
     "mutation": "addContest",
   };
@@ -186,6 +191,8 @@ Future<String> updateContest({
   required int toleranceInMinutes,
   required String rules,
   required String description,
+  required Map<String, dynamic> rubric,
+  required Map<String, dynamic> multipliers,
 }) async {
   Uri url = Uri.parse(apiEndpoint);
 
@@ -199,6 +206,8 @@ Future<String> updateContest({
       "toleranceInMinutes": toleranceInMinutes,
       "rules": rules,
       "description": description,
+      "rubric": rubric,
+      "multipliers": multipliers,
     },
     "mutation": "updateContest",
   };

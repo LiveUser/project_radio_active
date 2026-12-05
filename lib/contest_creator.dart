@@ -19,11 +19,100 @@ class ContestCreator extends StatefulWidget {
 }
 
 class _ContestCreatorState extends State<ContestCreator> {
+  // -------------------------------------------------------------------------
+  // Catalogs
+  // -------------------------------------------------------------------------
+
+  static const Map<String, num> _rubricCatalog = {
+    "confirmed": 2,
+    "unconfirmed": 1,
+    "band:2200m": 2,
+    "band:630m": 2,
+    "band:160m": 2,
+    "band:80m": 2,
+    "band:60m": 2,
+    "band:40m": 2,
+    "band:30m": 2,
+    "band:20m": 2,
+    "band:17m": 2,
+    "band:15m": 2,
+    "band:12m": 2,
+    "band:10m": 2,
+    "band:6m": 2,
+    "band:2m": 2,
+    "band:70cm": 2,
+    "band:23cm": 2,
+    "mode:SSB": 1,
+    "mode:CW": 3,
+    "mode:FM": 1,
+    "mode:AM": 1,
+    "mode:RTTY": 2,
+    "mode:PSK31": 2,
+    "mode:PSK63": 2,
+    "mode:FT8": 1,
+    "mode:FT4": 1,
+    "mode:JT65": 1,
+    "mode:JS8": 1,
+    "mode:MFSK": 1,
+    "mode:SSTV": 2,
+    "mode:ATV": 2,
+    "qrp": 2,
+    "qro": 0,
+    "portable": 1,
+    "mobile": 1,
+    "field": 2,
+    "duplicate": 0,
+    "outOfWindow": 0,
+  };
+
+  static const Map<String, num> _multipliersCatalog = {
+    "outOfRegion": 1.5,
+    "outOfCountry": 2,
+    "outOfContinent": 3,
+    "outOfGridSquare": 1.5,
+    "sameRegion": 1.0,
+    "sameCountry": 1.0,
+    "sameContinent": 1.0,
+    "dxccEntity": 1.3,
+    "cqZone": 1.2,
+    "ituZone": 1.1,
+    "uniqueDXCC": 1.3,
+    "uniqueZone": 1.2,
+    "uniquePrefix": 1.2,
+    "uniqueState": 1.2,
+    "uniqueProvince": 1.2,
+    "uniqueCallSign": 1.2,
+    "uniqueBand": 1.5,
+    "uniqueMode": 1.5,
+    "uniqueGridSquare": 1.1,
+  };
+
+  static const Set<String> _mandatoryRubricKeys = {
+    "confirmed",
+    "unconfirmed",
+  };
+
+  static const Map<String, num> _defaultRubric = {
+    "confirmed": 2,
+    "unconfirmed": 1,
+  };
+
+  static const Map<String, num> _defaultMultipliers = {
+    "outOfRegion": 1.5,
+    "outOfCountry": 2,
+    "outOfContinent": 3,
+  };
+
+  // -------------------------------------------------------------------------
+
   final contestName = TextEditingController();
   final toleranceInMinutes = TextEditingController();
   final rules = TextEditingController();
   final description = TextEditingController();
   DateTimeRange? eventDuration;
+
+  Map<String, num> rubric = {};
+  Map<String, num> multipliers = {};
 
   bool submitting = false;
 
@@ -31,6 +120,19 @@ class _ContestCreatorState extends State<ContestCreator> {
 
   static DateTime _toDate(dynamic v) =>
       (v is DateTime ? v : DateTime.parse(v as String)).toLocal();
+
+  static Map<String, num> _readNumMap(dynamic raw, Map<String, num> fallback) {
+    if (raw is Map && raw.isNotEmpty) {
+      final parsed = <String, num>{};
+      raw.forEach((key, value) {
+        final num? n =
+            value is num ? value : num.tryParse(value?.toString() ?? "");
+        if (n != null) parsed[key.toString()] = n;
+      });
+      if (parsed.isNotEmpty) return parsed;
+    }
+    return Map<String, num>.from(fallback);
+  }
 
   @override
   void initState() {
@@ -45,6 +147,14 @@ class _ContestCreatorState extends State<ContestCreator> {
         start: _toDate(c["from"]),
         end: _toDate(c["to"]),
       );
+      rubric = _readNumMap(c["rubric"], _defaultRubric);
+      multipliers = _readNumMap(c["multipliers"], _defaultMultipliers);
+    } else {
+      rubric = Map<String, num>.from(_defaultRubric);
+      multipliers = Map<String, num>.from(_defaultMultipliers);
+    }
+    for (final key in _mandatoryRubricKeys) {
+      rubric.putIfAbsent(key, () => _rubricCatalog[key] ?? 0);
     }
   }
 
@@ -66,7 +176,6 @@ class _ContestCreatorState extends State<ContestCreator> {
         child: Column(
           spacing: 10,
           children: [
-            //Contest Name
             Row(
               children: [
                 Expanded(
@@ -81,14 +190,12 @@ class _ContestCreatorState extends State<ContestCreator> {
                 ),
               ],
             ),
-            //From and to fields
             EventDurationPicker(
               initialRange: eventDuration,
               onChange: (newRange) {
                 eventDuration = newRange;
               },
             ),
-            //Tolerance in minutes (for determining confirmations)
             Row(
               children: [
                 Expanded(
@@ -103,7 +210,6 @@ class _ContestCreatorState extends State<ContestCreator> {
                 ),
               ],
             ),
-            //Rules
             Row(
               children: [
                 Expanded(
@@ -120,7 +226,6 @@ class _ContestCreatorState extends State<ContestCreator> {
                 ),
               ],
             ),
-            //Description
             Row(
               children: [
                 Expanded(
@@ -137,27 +242,81 @@ class _ContestCreatorState extends State<ContestCreator> {
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            const Divider(),
+            const SizedBox(height: 10),
+            _KeyValueEditor(
+              title: "Scoring rubric",
+              subtitle:
+                  "Points awarded per matching contact. `confirmed` and "
+                  "`unconfirmed` are required and cannot be removed. "
+                  "`band:<name>` and `mode:<name>` apply only to contacts on "
+                  "that band/mode.",
+              valueLabel: "Points",
+              catalog: _rubricCatalog,
+              initial: rubric,
+              defaults: _defaultRubric,
+              mandatoryKeys: _mandatoryRubricKeys,
+              onChanged: (values) => rubric = values,
+            ),
+            _infoNote(
+              "`qrp`, `qro`, `portable`, `mobile`, and `field` are detected "
+              "from `/QRP`, `/P`, `/M`, `/MM`, `/AM`, or `/F` suffixes on the "
+              "worked call sign. They won't fire if entries don't include a "
+              "suffix.",
+            ),
+            const SizedBox(height: 10),
+            const Divider(),
+            const SizedBox(height: 10),
+            _KeyValueEditor(
+              title: "Multipliers",
+              subtitle:
+                  "Multiplier factors applied to qualifying contacts. Pick "
+                  "from the catalog and adjust the factor.",
+              valueLabel: "Factor",
+              catalog: _multipliersCatalog,
+              initial: multipliers,
+              defaults: _defaultMultipliers,
+              onChanged: (values) => multipliers = values,
+            ),
+            _infoNote(
+              "`uniqueGridSquare` and `outOfGridSquare` require grid square "
+              "data that isn't currently collected and will never fire. "
+              "`uniqueState`/`uniqueProvince` only work for Alaska, Hawaii, "
+              "and Puerto Rico; `uniqueZone`/`cqZone`/`ituZone` similarly "
+              "depend on the same hardcoded entities. Country, continent, "
+              "and DXCC based multipliers use call sign prefix inference.",
+            ),
+            const SizedBox(height: 20),
             GestureDetector(
               onTap: () async {
-                //Submit contest
-                //Prevent submitting more than once with the boolean
                 if (!submitting) {
                   submitting = true;
                   try {
-                    //Parse fields and submit contest
                     if (contestName.text.isEmpty) {
                       throw "Contest name field cannot be empty";
                     }
                     if (eventDuration == null) {
                       throw "Must select event duration";
                     }
-                    int? toleranceInMinutesAsInt =
+                    final toleranceInMinutesAsInt =
                         int.tryParse(toleranceInMinutes.text);
                     if (toleranceInMinutesAsInt == null) {
                       throw "Tolerance in minutes must be an integer";
                     }
                     if (rules.text.isEmpty || description.text.isEmpty) {
                       throw "Rules and description cannot be empty.";
+                    }
+                    if (rubric.isEmpty) {
+                      throw "Rubric must contain at least one entry";
+                    }
+                    for (final key in _mandatoryRubricKeys) {
+                      if (!rubric.containsKey(key)) {
+                        throw "Rubric must include a value for '$key'";
+                      }
+                    }
+                    if (multipliers.isEmpty) {
+                      throw "Multipliers must contain at least one entry";
                     }
 
                     if (isEditing) {
@@ -170,6 +329,8 @@ class _ContestCreatorState extends State<ContestCreator> {
                         toleranceInMinutes: toleranceInMinutesAsInt,
                         rules: rules.text,
                         description: description.text,
+                        rubric: Map<String, dynamic>.from(rubric),
+                        multipliers: Map<String, dynamic>.from(multipliers),
                       );
                     } else {
                       await addContest(
@@ -180,6 +341,8 @@ class _ContestCreatorState extends State<ContestCreator> {
                         toleranceInMinutes: toleranceInMinutesAsInt,
                         rules: rules.text,
                         description: description.text,
+                        rubric: Map<String, dynamic>.from(rubric),
+                        multipliers: Map<String, dynamic>.from(multipliers),
                       );
                     }
                     Navigator.pop(context);
@@ -200,11 +363,42 @@ class _ContestCreatorState extends State<ContestCreator> {
                 padding: const EdgeInsets.all(10),
                 child: Text(
                   isEditing ? "Save Changes" : "Create Contest",
-                  style: const TextStyle(
-                    fontSize: 30,
-                    color: Colors.white,
-                  ),
+                  style: const TextStyle(fontSize: 30, color: Colors.white),
                   textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _infoNote(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.blue.shade50,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: Colors.blue.shade100),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.info_outline,
+              size: 16,
+              color: Colors.blue.shade700,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Colors.blue.shade900,
                 ),
               ),
             ),
@@ -248,14 +442,13 @@ class _EventDurationPickerState extends State<EventDurationPicker> {
                 ? eventDuration!.end
                 : defaultLast;
 
-        DateTimeRange? newRange = await showDateRangePicker(
+        final newRange = await showDateRangePicker(
           context: context,
           initialDateRange: eventDuration ??
               DateTimeRange(start: now, end: now.add(const Duration(days: 1))),
           firstDate: DateTime(2000),
           lastDate: last,
         );
-        // Cancelling the dialog returns null; keep the previous selection
         if (newRange == null) return;
         setState(() => eventDuration = newRange);
         widget.onChange(newRange);
@@ -274,4 +467,409 @@ class _EventDurationPickerState extends State<EventDurationPicker> {
       ),
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Key/value editor
+// ---------------------------------------------------------------------------
+
+class _KeyValueEditor extends StatefulWidget {
+  const _KeyValueEditor({
+    required this.title,
+    required this.subtitle,
+    required this.valueLabel,
+    required this.catalog,
+    required this.initial,
+    required this.defaults,
+    required this.onChanged,
+    this.mandatoryKeys = const <String>{},
+  });
+
+  final String title;
+  final String subtitle;
+  final String valueLabel;
+  final Map<String, num> catalog;
+  final Map<String, num> initial;
+  final Map<String, num> defaults;
+  final void Function(Map<String, num> values) onChanged;
+  final Set<String> mandatoryKeys;
+
+  @override
+  State<_KeyValueEditor> createState() => _KeyValueEditorState();
+}
+
+class _KeyValueEditorState extends State<_KeyValueEditor> {
+  late List<_KeyValueRow> _rows;
+  int _nextId = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _rows = widget.initial.entries
+        .map((e) => _KeyValueRow(
+              id: _nextId++,
+              key: e.key,
+              valueController: TextEditingController(text: _formatNum(e.value)),
+            ))
+        .toList();
+    _ensureMandatoryKeys();
+  }
+
+  void _ensureMandatoryKeys() {
+    for (final key in widget.mandatoryKeys) {
+      if (_rows.any((row) => row.key == key)) continue;
+      final num value = widget.catalog[key] ?? 0;
+      _rows.add(_KeyValueRow(
+        id: _nextId++,
+        key: key,
+        valueController: TextEditingController(text: _formatNum(value)),
+      ));
+    }
+  }
+
+  Set<String> get _usedKeys => _rows.map((r) => r.key).toSet();
+
+  Set<String> _otherKeys(int exceptId) =>
+      _rows.where((r) => r.id != exceptId).map((r) => r.key).toSet();
+
+  void _notifyChange() {
+    final map = <String, num>{};
+    for (final row in _rows) {
+      final num? value = num.tryParse(row.valueController.text.trim());
+      if (value == null) continue;
+      map[row.key] = value;
+    }
+    widget.onChanged(map);
+  }
+
+  Future<String?> _showPicker({
+    required String title,
+    required List<String> options,
+    String? currentValue,
+  }) {
+    return showDialog<String>(
+      context: context,
+      builder: (context) => _SearchablePickerDialog(
+        title: title,
+        options: options,
+        currentValue: currentValue,
+      ),
+    );
+  }
+
+  Future<void> _editKey(_KeyValueRow row) async {
+    if (widget.mandatoryKeys.contains(row.key)) return;
+
+    final excluded = _otherKeys(row.id);
+    final options = widget.catalog.keys
+        .where((k) => !excluded.contains(k))
+        .toList();
+    if (!options.contains(row.key)) options.add(row.key);
+
+    final picked = await _showPicker(
+      title: "Choose ${widget.title.toLowerCase()} item",
+      options: options,
+      currentValue: row.key,
+    );
+    if (picked == null || picked == row.key) return;
+
+    setState(() => row.key = picked);
+    _notifyChange();
+  }
+
+  Future<void> _addRow() async {
+    final used = _usedKeys;
+    final options = widget.catalog.keys
+        .where((k) => !used.contains(k) && !widget.mandatoryKeys.contains(k))
+        .toList();
+    if (options.isEmpty) return;
+
+    final picked = await _showPicker(
+      title: "Choose ${widget.title.toLowerCase()} item",
+      options: options,
+    );
+    if (picked == null) return;
+
+    final num defaultValue = widget.catalog[picked] ?? 1;
+    setState(() {
+      _rows.add(_KeyValueRow(
+        id: _nextId++,
+        key: picked,
+        valueController: TextEditingController(text: _formatNum(defaultValue)),
+      ));
+    });
+    _notifyChange();
+  }
+
+  void _removeRow(_KeyValueRow row) {
+    if (widget.mandatoryKeys.contains(row.key)) return;
+    setState(() => _rows.removeWhere((r) => r.id == row.id));
+    row.dispose();
+    _notifyChange();
+  }
+
+  void _resetToDefaults() {
+    for (final row in _rows) {
+      row.dispose();
+    }
+    setState(() {
+      _rows = widget.defaults.entries
+          .map((e) => _KeyValueRow(
+                id: _nextId++,
+                key: e.key,
+                valueController: TextEditingController(text: _formatNum(e.value)),
+              ))
+          .toList();
+      _ensureMandatoryKeys();
+    });
+    _notifyChange();
+  }
+
+  @override
+  void dispose() {
+    for (final row in _rows) {
+      row.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canAdd = widget.catalog.keys.any(
+      (k) => !_usedKeys.contains(k) && !widget.mandatoryKeys.contains(k),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.title,
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          widget.subtitle,
+          style: const TextStyle(color: Colors.black54, fontSize: 12),
+        ),
+        const SizedBox(height: 8),
+        if (_rows.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              "No items selected yet. Tap 'Add entry' to choose one.",
+              style: TextStyle(
+                color: Colors.black45,
+                fontStyle: FontStyle.italic,
+              ),
+            ),
+          )
+        else
+          for (final row in _rows)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(flex: 3, child: _buildKeyField(row)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: row.valueController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (_) => _notifyChange(),
+                      decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
+                        labelText: widget.valueLabel,
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  if (widget.mandatoryKeys.contains(row.key))
+                    const Tooltip(
+                      message: "Required — cannot be removed",
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12),
+                        child: Icon(Icons.lock_outline, size: 20),
+                      ),
+                    )
+                  else
+                    IconButton(
+                      tooltip: "Remove",
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => _removeRow(row),
+                    ),
+                ],
+              ),
+            ),
+        Row(
+          children: [
+            TextButton.icon(
+              onPressed: canAdd ? _addRow : null,
+              icon: const Icon(Icons.add),
+              label: Text(canAdd ? "Add entry" : "All entries added"),
+            ),
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: _resetToDefaults,
+              icon: const Icon(Icons.restart_alt),
+              label: const Text("Reset to defaults"),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildKeyField(_KeyValueRow row) {
+    final isMandatory = widget.mandatoryKeys.contains(row.key);
+    final content = Text(row.key, overflow: TextOverflow.ellipsis);
+
+    if (isMandatory) {
+      return InputDecorator(
+        decoration: const InputDecoration(
+          border: OutlineInputBorder(),
+          labelText: "Name",
+          isDense: true,
+        ),
+        child: content,
+      );
+    }
+
+    return InkWell(
+      onTap: () => _editKey(row),
+      borderRadius: BorderRadius.circular(4),
+      child: InputDecorator(
+        decoration: const InputDecoration(
+          border: OutlineInputBorder(),
+          labelText: "Name",
+          isDense: true,
+          suffixIcon: Icon(Icons.arrow_drop_down),
+        ),
+        child: content,
+      ),
+    );
+  }
+}
+
+class _KeyValueRow {
+  _KeyValueRow({
+    required this.id,
+    required this.key,
+    required this.valueController,
+  });
+
+  final int id;
+  String key;
+  final TextEditingController valueController;
+
+  void dispose() => valueController.dispose();
+}
+
+// ---------------------------------------------------------------------------
+// Searchable picker
+// ---------------------------------------------------------------------------
+
+class _SearchablePickerDialog extends StatefulWidget {
+  const _SearchablePickerDialog({
+    required this.title,
+    required this.options,
+    this.currentValue,
+  });
+
+  final String title;
+  final List<String> options;
+  final String? currentValue;
+
+  @override
+  State<_SearchablePickerDialog> createState() =>
+      _SearchablePickerDialogState();
+}
+
+class _SearchablePickerDialogState extends State<_SearchablePickerDialog> {
+  final TextEditingController _search = TextEditingController();
+  late List<String> _filtered;
+
+  @override
+  void initState() {
+    super.initState();
+    _filtered = widget.options;
+    _search.addListener(_applyFilter);
+  }
+
+  @override
+  void dispose() {
+    _search.removeListener(_applyFilter);
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _applyFilter() {
+    final q = _search.text.trim().toLowerCase();
+    setState(() {
+      _filtered = q.isEmpty
+          ? widget.options
+          : widget.options.where((o) => o.toLowerCase().contains(q)).toList();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 400,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              controller: _search,
+              autofocus: true,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.search),
+                hintText: "Search items…",
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _filtered.isEmpty
+                  ? const Center(child: Text("No matches"))
+                  : ListView.builder(
+                      itemCount: _filtered.length,
+                      itemBuilder: (context, index) {
+                        final option = _filtered[index];
+                        final selected = option == widget.currentValue;
+                        return ListTile(
+                          dense: true,
+                          selected: selected,
+                          title: Text(option),
+                          trailing: selected
+                              ? const Icon(Icons.check, size: 18)
+                              : null,
+                          onTap: () => Navigator.pop(context, option),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text("Cancel"),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+String _formatNum(num n) {
+  if (n is int || n == n.roundToDouble()) return n.toInt().toString();
+  return n.toString();
 }
