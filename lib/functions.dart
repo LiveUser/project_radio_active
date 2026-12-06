@@ -3,7 +3,7 @@ import 'package:http/http.dart';
 
 //const String apiEndpoint = "https://man-well-sharply.ngrok-free.app/graphene";
 //const String apiEndpoint = "http://0.0.0.0:8080/graphene";
-const String apiEndpoint = "http://rawware.duckdns.org:8080/graphene";
+const String apiEndpoint = "https://rawware.duckdns.org/graphene";
 
 Future<bool> validCredentials({
   required String password,
