@@ -20,14 +20,34 @@ class ContestCreator extends StatefulWidget {
 
 class _ContestCreatorState extends State<ContestCreator> {
   // -------------------------------------------------------------------------
-  // Catalogs
+  // Unified catalog
+  //
+  // Every entry in this catalog is computable from data the entry page
+  // already collects or infers:
+  //   - callSign        (country/DXCC/continent/zones via prefix lookup)
+  //   - country         (explicit field, else inferred from callSign)
+  //   - band, mode      (dropdown values)
+  //   - frequency, power
+  //   - stationType     (Stationary / Mobile toggle)
+  //   - dateTime        (UTC, checked against the contest window)
+  //   - prior entries   (for `duplicate` and every `unique*`)
+  //
+  // The same catalog powers both the rubric editor and the multipliers
+  // editor. In the rubric an item means "award N points for a matching
+  // contact"; in multipliers it means "multiply a matching contact's score
+  // by N".
+  //
+  // Deliberately omitted (no data source on the entry page):
+  //   - `portable`, `field`   (no toggle for either)
+  //   - `outOfGridSquare`, `uniqueGridSquare`  (grid never collected)
   // -------------------------------------------------------------------------
 
-  static const Map<String, num> _rubricCatalog = {
+  static const Map<String, num> _catalog = {
+    // Contact confirmation state.
     "confirmed": 2,
     "unconfirmed": 1,
-    "band:2200m": 2,
-    "band:630m": 2,
+
+    // Band-specific — mirrors the entry page's band dropdown exactly.
     "band:160m": 2,
     "band:80m": 2,
     "band:60m": 2,
@@ -40,9 +60,17 @@ class _ContestCreatorState extends State<ContestCreator> {
     "band:10m": 2,
     "band:6m": 2,
     "band:2m": 2,
+    "band:1.25m": 2,
     "band:70cm": 2,
+    "band:33cm": 2,
     "band:23cm": 2,
+
+    // Mode-specific — subset of the entry page's mode dropdown that has
+    // well-known contest scoring. Add more here if you want per-mode
+    // scoring for other modes.
     "mode:SSB": 1,
+    "mode:USB": 1,
+    "mode:LSB": 1,
     "mode:CW": 3,
     "mode:FM": 1,
     "mode:AM": 1,
@@ -52,30 +80,32 @@ class _ContestCreatorState extends State<ContestCreator> {
     "mode:FT8": 1,
     "mode:FT4": 1,
     "mode:JT65": 1,
-    "mode:JS8": 1,
     "mode:MFSK": 1,
-    "mode:SSTV": 2,
-    "mode:ATV": 2,
+
+    // Station / power attributes — from the entry's station type, power
+    // field, and/or call-sign suffix.
     "qrp": 2,
     "qro": 0,
-    "portable": 1,
     "mobile": 1,
-    "field": 2,
+    "stationary": 1,
+
+    // Log integrity checks.
     "duplicate": 0,
     "outOfWindow": 0,
-  };
 
-  static const Map<String, num> _multipliersCatalog = {
+    // Geo comparisons — entry's country vs operator's inferred
+    // country/continent.
     "outOfRegion": 1.5,
     "outOfCountry": 2,
     "outOfContinent": 3,
-    "outOfGridSquare": 1.5,
     "sameRegion": 1.0,
     "sameCountry": 1.0,
     "sameContinent": 1.0,
     "dxccEntity": 1.3,
     "cqZone": 1.2,
     "ituZone": 1.1,
+
+    // Uniqueness across the whole log — inferred from entry fields.
     "uniqueDXCC": 1.3,
     "uniqueZone": 1.2,
     "uniquePrefix": 1.2,
@@ -84,7 +114,6 @@ class _ContestCreatorState extends State<ContestCreator> {
     "uniqueCallSign": 1.2,
     "uniqueBand": 1.5,
     "uniqueMode": 1.5,
-    "uniqueGridSquare": 1.1,
   };
 
   static const Set<String> _mandatoryRubricKeys = {
@@ -97,6 +126,8 @@ class _ContestCreatorState extends State<ContestCreator> {
     "unconfirmed": 1,
   };
 
+  // A reasonable starting point. Multipliers remain optional — the user can
+  // delete every row and save with an empty multipliers map.
   static const Map<String, num> _defaultMultipliers = {
     "outOfRegion": 1.5,
     "outOfCountry": 2,
@@ -148,13 +179,14 @@ class _ContestCreatorState extends State<ContestCreator> {
         end: _toDate(c["to"]),
       );
       rubric = _readNumMap(c["rubric"], _defaultRubric);
-      multipliers = _readNumMap(c["multipliers"], _defaultMultipliers);
+      // Multipliers are optional — allow an empty stored map to round-trip.
+      multipliers = _readNumMap(c["multipliers"], const {});
     } else {
       rubric = Map<String, num>.from(_defaultRubric);
       multipliers = Map<String, num>.from(_defaultMultipliers);
     }
     for (final key in _mandatoryRubricKeys) {
-      rubric.putIfAbsent(key, () => _rubricCatalog[key] ?? 0);
+      rubric.putIfAbsent(key, () => _catalog[key] ?? 0);
     }
   }
 
@@ -249,43 +281,53 @@ class _ContestCreatorState extends State<ContestCreator> {
               title: "Scoring rubric",
               subtitle:
                   "Points awarded per matching contact. `confirmed` and "
-                  "`unconfirmed` are required and cannot be removed. "
-                  "`band:<name>` and `mode:<name>` apply only to contacts on "
-                  "that band/mode.",
+                  "`unconfirmed` are required and cannot be removed. Any "
+                  "`band:<name>` or `mode:<name>` row awards its points when "
+                  "the contact's band/mode matches. Rows like `outOfCountry` "
+                  "or `uniqueBand` add bonus points for those contacts. Same "
+                  "option set as the multipliers section below.",
               valueLabel: "Points",
-              catalog: _rubricCatalog,
+              catalog: _catalog,
               initial: rubric,
               defaults: _defaultRubric,
               mandatoryKeys: _mandatoryRubricKeys,
               onChanged: (values) => rubric = values,
             ),
             _infoNote(
-              "`qrp`, `qro`, `portable`, `mobile`, and `field` are detected "
-              "from `/QRP`, `/P`, `/M`, `/MM`, `/AM`, or `/F` suffixes on the "
-              "worked call sign. They won't fire if entries don't include a "
-              "suffix.",
+              "Band and mode values match the entry page's selectable "
+              "options. `qrp` / `qro` come from the entry's power field "
+              "and/or the worked call's `/QRP` suffix. `mobile` / "
+              "`stationary` come from the entry's Stationary/Mobile toggle. "
+              "`duplicate` fires when the same call/band/mode is already in "
+              "your log; `outOfWindow` fires when the entry's UTC timestamp "
+              "falls outside the contest window.",
             ),
             const SizedBox(height: 10),
             const Divider(),
             const SizedBox(height: 10),
             _KeyValueEditor(
-              title: "Multipliers",
+              title: "Multipliers (optional)",
               subtitle:
-                  "Multiplier factors applied to qualifying contacts. Pick "
-                  "from the catalog and adjust the factor.",
+                  "Optional multipliers applied to qualifying contacts. "
+                  "Leave empty if this contest doesn't use multipliers. "
+                  "Every multiplier is drawn from the same option set as the "
+                  "rubric — in this section a matching row multiplies a "
+                  "contact's score instead of adding to it.",
               valueLabel: "Factor",
-              catalog: _multipliersCatalog,
+              catalog: _catalog,
               initial: multipliers,
               defaults: _defaultMultipliers,
+              mandatoryKeys: const <String>{},
               onChanged: (values) => multipliers = values,
             ),
             _infoNote(
-              "`uniqueGridSquare` and `outOfGridSquare` require grid square "
-              "data that isn't currently collected and will never fire. "
-              "`uniqueState`/`uniqueProvince` only work for Alaska, Hawaii, "
-              "and Puerto Rico; `uniqueZone`/`cqZone`/`ituZone` similarly "
-              "depend on the same hardcoded entities. Country, continent, "
-              "and DXCC based multipliers use call sign prefix inference.",
+              "Geo multipliers (`outOf*`, `same*`, `dxccEntity`, `cqZone`, "
+              "`ituZone`) compare each entry's country to your own country "
+              "and continent, inferred from your operator call sign. "
+              "`unique*` multipliers credit only the first occurrence of the "
+              "corresponding value in your log. `uniqueState` / "
+              "`uniqueProvince` currently only resolve to Alaska, Hawaii, "
+              "and Puerto Rico — other entities won't trigger them.",
             ),
             const SizedBox(height: 20),
             GestureDetector(
@@ -315,9 +357,7 @@ class _ContestCreatorState extends State<ContestCreator> {
                         throw "Rubric must include a value for '$key'";
                       }
                     }
-                    if (multipliers.isEmpty) {
-                      throw "Multipliers must contain at least one entry";
-                    }
+                    // Multipliers intentionally not required — empty is valid.
 
                     if (isEditing) {
                       await updateContest(

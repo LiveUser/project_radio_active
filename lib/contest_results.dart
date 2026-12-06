@@ -2,53 +2,97 @@ import 'package:material_ui/material_ui.dart';
 import 'package:project_radio_active/functions.dart';
 import 'package:project_radio_active/widgets.dart';
 
-// Keep in sync with `_ContestCreatorState._multipliersCatalog` in
-// contest_creator.dart. The picker there is the canonical source; this copy
-// lets the scoring card show every multiplier an organizer could enable,
-// including ones the current contest hasn't used.
-const Map<String, num> _availableMultipliersCatalog = {
-  // Geographic
+// Keep in sync with `_ContestCreatorState._catalog` in contest_creator.dart.
+// The picker there is the canonical source; this copy lets the scoring card
+// show every option an organizer could enable, including ones the current
+// contest hasn't used. Rubric and multipliers share ONE catalog — in the
+// rubric a key adds points, in the multiplier section it multiplies a
+// contact's score.
+const Map<String, num> _availableCatalog = {
+  // Contact state
+  "confirmed": 2,
+  "unconfirmed": 1,
+
+  // Bands — mirrors the entry page's band dropdown exactly.
+  "band:160m": 2,
+  "band:80m": 2,
+  "band:60m": 2,
+  "band:40m": 2,
+  "band:30m": 2,
+  "band:20m": 2,
+  "band:17m": 2,
+  "band:15m": 2,
+  "band:12m": 2,
+  "band:10m": 2,
+  "band:6m": 2,
+  "band:2m": 2,
+  "band:1.25m": 2,
+  "band:70cm": 2,
+  "band:33cm": 2,
+  "band:23cm": 2,
+
+  // Modes — entry page lets the operator pick these distinctly.
+  "mode:SSB": 1,
+  "mode:USB": 1,
+  "mode:LSB": 1,
+  "mode:CW": 3,
+  "mode:FM": 1,
+  "mode:AM": 1,
+  "mode:RTTY": 2,
+  "mode:PSK31": 2,
+  "mode:PSK63": 2,
+  "mode:FT8": 1,
+  "mode:FT4": 1,
+  "mode:JT65": 1,
+  "mode:MFSK": 1,
+
+  // Station / power attributes — from entry `power`, `stationType`,
+  // and/or worked-callsign suffix.
+  "qrp": 2,
+  "qro": 0,
+  "mobile": 1,
+  "stationary": 1,
+
+  // Log integrity checks.
+  "duplicate": 0,
+  "outOfWindow": 0,
+
+  // Geo comparisons — entry's country vs operator's inferred country.
   "outOfRegion": 1.5,
   "outOfCountry": 2,
   "outOfContinent": 3,
-  "outOfGridSquare": 1.5,
   "sameRegion": 1.0,
   "sameCountry": 1.0,
   "sameContinent": 1.0,
-  // DXCC / zones
   "dxccEntity": 1.3,
   "cqZone": 1.2,
   "ituZone": 1.1,
+
+  // Uniqueness across the whole log.
   "uniqueDXCC": 1.3,
   "uniqueZone": 1.2,
   "uniquePrefix": 1.2,
   "uniqueState": 1.2,
   "uniqueProvince": 1.2,
-  // Uniqueness
   "uniqueCallSign": 1.2,
   "uniqueBand": 1.5,
   "uniqueMode": 1.5,
-  "uniqueGridSquare": 1.1,
 };
 
 // ============================================================================
-// Log-checking policy (modelled on how CQ WW / WPX / ARRL-style adjudication
-// works). Tune these two values to match your contest's rules.
+// Log-checking policy
 // ============================================================================
 
-/// Penalty for each NIL ("not in log") or busted-call QSO, expressed in
-/// multiples of the rubric's `confirmed` points. The QSO itself is always
-/// removed. Contests differ (some use 0, some remove 1 extra QSO, some 2),
-/// so this is a policy knob.
+/// Penalty for each NIL or busted QSO, expressed in multiples of the rubric's
+/// `confirmed` points. The QSO itself is always removed.
 const int _nilPenaltyQsos = 1;
 
-/// Credit prefix / DXCC / zone / state / grid multipliers once per band
-/// (the usual contest convention) instead of once per contest.
+/// Credit prefix / DXCC / zone / state multipliers once per band instead of
+/// once per contest.
 const bool _multipliersPerBand = true;
 
-/// Geographic factors describe a single QSO-value tier (same country,
-/// other continent, ...). Only the best applicable one is used per QSO,
-/// instead of stacking them.
+/// Geographic factors are a single tier — only the best applicable one is
+/// used per QSO instead of stacking.
 const List<String> _geographicKeys = [
   "outOfContinent",
   "outOfCountry",
@@ -61,39 +105,24 @@ const List<String> _geographicKeys = [
 // ============================================================================
 // Support classification
 //
-// With the current entry schema (callSign, dateTime, band, mode, frequency —
-// plus call-sign text inference) some rubric and multiplier keys can never
-// fire, and others only fire in narrow circumstances. These sets let the UI
-// flag those cases so organizers don't chase keys that can't produce points.
+// All catalog keys now fire from data the entry page collects or infers.
+// `cqZone`/`ituZone`/`uniqueZone` and `uniqueState`/`uniqueProvince` only
+// resolve for entities _inferCallInfo knows about (AK/HI/PR and major DXCC
+// prefixes), so they're flagged as limited coverage.
 // ============================================================================
 
-enum _SupportStatus { supported, suffixOnly, limited, unsupported }
+enum _SupportStatus { supported, limited }
 
-// Rubric keys that only fire when the worked call sign has a suffix.
-const Map<String, _SupportStatus> _rubricSupport = {
-  "qrp": _SupportStatus.suffixOnly,
-  "qro": _SupportStatus.suffixOnly,
-  "portable": _SupportStatus.suffixOnly,
-  "mobile": _SupportStatus.suffixOnly,
-  "field": _SupportStatus.suffixOnly,
-};
-
-// Multipliers with restricted coverage under the current schema.
-const Map<String, _SupportStatus> _multiplierSupport = {
+const Map<String, _SupportStatus> _keySupport = {
   "cqZone": _SupportStatus.limited,
   "ituZone": _SupportStatus.limited,
   "uniqueZone": _SupportStatus.limited,
   "uniqueState": _SupportStatus.limited,
   "uniqueProvince": _SupportStatus.limited,
-  "uniqueGridSquare": _SupportStatus.unsupported,
-  "outOfGridSquare": _SupportStatus.unsupported,
 };
 
-_SupportStatus _rubricStatusOf(String key) =>
-    _rubricSupport[key] ?? _SupportStatus.supported;
-
-_SupportStatus _multiplierStatusOf(String key) =>
-    _multiplierSupport[key] ?? _SupportStatus.supported;
+_SupportStatus _statusOf(String key) =>
+    _keySupport[key] ?? _SupportStatus.supported;
 
 // ============================================================================
 // ContestResults
@@ -253,12 +282,12 @@ class _ContestResultsState extends State<ContestResults> {
       }
     }
 
-    final catalogKeys = _availableMultipliersCatalog.keys.toSet();
+    final catalogKeys = _availableCatalog.keys.toSet();
     final extraKeys = scoring.multipliers.keys
         .where((k) => !catalogKeys.contains(k))
         .toList();
     final orderedMultiplierKeys = <String>[
-      ..._availableMultipliersCatalog.keys,
+      ..._availableCatalog.keys,
       ...extraKeys,
     ];
 
@@ -298,7 +327,7 @@ class _ContestResultsState extends State<ContestResults> {
                       _formatScore(e.value),
                       rubricCounts[e.key] ?? 0,
                       unit: "pt",
-                      support: _rubricStatusOf(e.key),
+                      support: _statusOf(e.key),
                     ),
                   const SizedBox(height: 12),
                 ],
@@ -310,7 +339,7 @@ class _ContestResultsState extends State<ContestResults> {
                       _formatScore(e.value),
                       rubricCounts[e.key] ?? 0,
                       unit: "pt",
-                      support: _rubricStatusOf(e.key),
+                      support: _statusOf(e.key),
                     ),
                   const SizedBox(height: 12),
                 ],
@@ -322,7 +351,7 @@ class _ContestResultsState extends State<ContestResults> {
                       _formatScore(e.value),
                       rubricCounts[e.key] ?? 0,
                       unit: "pt",
-                      support: _rubricStatusOf(e.key),
+                      support: _statusOf(e.key),
                     ),
                   const SizedBox(height: 12),
                 ],
@@ -339,7 +368,7 @@ class _ContestResultsState extends State<ContestResults> {
                     multCounts[key] ?? 0,
                     unit: "×",
                     active: scoring.multipliers.containsKey(key),
-                    support: _multiplierStatusOf(key),
+                    support: _statusOf(key),
                   ),
                 const SizedBox(height: 12),
                 Container(
@@ -427,24 +456,15 @@ class _ContestResultsState extends State<ContestResults> {
           statusText = "not triggered";
           statusColor = Colors.black38;
           break;
-        case _SupportStatus.suffixOnly:
-          statusText = "suffix only";
-          statusColor = Colors.black38;
-          break;
         case _SupportStatus.limited:
           statusText = "limited coverage";
           statusColor = Colors.black38;
-          break;
-        case _SupportStatus.unsupported:
-          statusText = "never fires";
-          statusColor = Colors.black26;
           break;
       }
     }
 
     final String displayValue = unit == "×" ? "$value×" : "$value $unit";
-    final bool dim =
-        !active || (count == 0 && support == _SupportStatus.unsupported);
+    final bool dim = !active;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
@@ -568,19 +588,10 @@ class _SupportLegend extends StatelessWidget {
           "Configured and supported, but no contact matched.",
         ),
         _legendRow(
-          "suffix only",
-          "Only fires when the worked call sign has /QRP, /P, /M, /MM, "
-          "/AM, or /F.",
-        ),
-        _legendRow(
           "limited coverage",
-          "Only fires for Alaska (KL7), Hawaii (KH6), and Puerto Rico "
-          "(KP4) call signs.",
-        ),
-        _legendRow(
-          "never fires",
-          "Requires per-entry data the current schema doesn't capture "
-          "(grid square).",
+          "Only resolves for entities the call-sign inference knows about "
+          "(Alaska, Hawaii, Puerto Rico, and major DXCC prefixes). Other "
+          "calls fall back to \"Unknown\" and won't fire.",
         ),
         _legendRow(
           "not used",
@@ -1041,13 +1052,6 @@ class _ContestantLogsPage extends StatelessWidget {
 // Data models
 // ============================================================================
 
-/// Per-entry view.
-///
-/// `power`, `stationClass`, `gridSquare`, `state`, `country`, `dxccEntity`,
-/// `cqZone`, and `ituZone` are forward-compat: the current server schema
-/// (callSign, dateTime, band, mode, frequency) doesn't populate them, so they
-/// always parse as `null`. Their presence keeps the scoring engine ready for
-/// a future schema extension without changes here.
 class _Entry {
   _Entry({
     required this.uuid,
@@ -1058,7 +1062,7 @@ class _Entry {
     required this.mode,
     required this.frequency,
     this.power,
-    this.stationClass,
+    this.stationType,
     this.gridSquare,
     this.state,
     this.country,
@@ -1075,23 +1079,25 @@ class _Entry {
   final String mode;
   final String frequency;
 
+  /// Values collected on the entry page and now consumed by scoring.
   final String? power;
-  final String? stationClass;
+  final String? stationType;
+  final String? country;
+
+  /// Forward-compat fields — parsed if present in the payload, otherwise null.
   final String? gridSquare;
   final String? state;
-  final String? country;
   final String? dxccEntity;
   final String? cqZone;
   final String? ituZone;
 
-  /// Call signs with operating suffixes (/P, /M, ...) stripped, so
-  /// `W1ABC/P` and `W1ABC` compare equal.
+  /// Call signs with operating suffixes (/P, /M, ...) stripped.
   late final String workedKey = _normalizeCall(workedCallSign);
   late final String ownerKey = _normalizeCall(ownerCallSign);
 
   late final String bandKey = band.toLowerCase();
 
-  /// USB/LSB folded into SSB.
+  /// USB/LSB folded into SSB for uniqueness tracking (standard practice).
   late final String modeCanon = _canonicalMode(mode);
 
   /// CW / PHONE / DIGITAL grouping used for cross-checking and dupes.
@@ -1102,14 +1108,9 @@ class _Entry {
 
   bool inWindow = false;
 
-  /// Cross-checked: the other station logged a matching QSO.
   bool confirmed = false;
   bool isDuplicate = false;
-
-  /// Worked station submitted a log but has no matching QSO.
   bool isNil = false;
-
-  /// A station with a 1-character-different call logged this QSO with us.
   bool isBusted = false;
   String? bustedAs;
 
@@ -1138,14 +1139,14 @@ class _Entry {
 
   num points = 0;
 
-  /// Blank call, or a QSO with yourself.
   bool get invalidCall => workedKey.isEmpty || workedKey == ownerKey;
 
-  /// Accepted for scoring: in window, not a dupe, not NIL/busted.
   bool get counted => inWindow && !isDuplicate && !isNil && !isBusted;
 
+  /// "qrp" / "qro" / null. Prefers explicit power field; falls back to the
+  /// worked call's `/QRP` suffix.
   String? get resolvedPowerTag {
-    if (power != null) {
+    if (power != null && power!.isNotEmpty) {
       final p = power!.toLowerCase().trim();
       if (p.contains("qrp")) return "qrp";
       if (p.contains("qro")) return "qro";
@@ -1160,20 +1161,22 @@ class _Entry {
     return null;
   }
 
-  String? get resolvedStationClass {
-    if (stationClass != null) {
-      final s = stationClass!.toLowerCase().trim();
-      if (s == "portable" || s == "mobile" || s == "field") return s;
+  /// "mobile" / "stationary". Prefers the entry's station-type toggle, then
+  /// falls back to `/M`, `/MM`, `/AM` suffix inference. Defaults to
+  /// "stationary" when neither source says otherwise.
+  String? get resolvedStationType {
+    if (stationType != null && stationType!.isNotEmpty) {
+      final s = stationType!.toLowerCase().trim();
+      if (s == "mobile") return "mobile";
+      if (s == "stationary") return "stationary";
     }
     final suffixes = _extractCallSuffixes(workedCallSign);
-    if (suffixes.contains("P")) return "portable";
     if (suffixes.contains("M") ||
         suffixes.contains("MM") ||
         suffixes.contains("AM")) {
       return "mobile";
     }
-    if (suffixes.contains("F")) return "field";
-    return null;
+    return "stationary";
   }
 }
 
@@ -1251,7 +1254,7 @@ class _ScoringConfig {
     final result = <MapEntry<String, num>>[];
     MapEntry<String, num>? geo;
     for (final m in multipliers.entries) {
-      if (!multiplierApplies(m.key, entry)) continue;
+      if (!_keyApplies(m.key, entry)) continue;
       if (_geographicKeys.contains(m.key)) {
         if (geo == null || m.value > geo.value) geo = m;
       } else {
@@ -1264,19 +1267,11 @@ class _ScoringConfig {
 
   num pointsFor(_Entry entry) {
     if (entry.invalidCall) return 0;
-    if (!entry.inWindow) {
-      return rubric["outOfWindow"] ?? 0;
-    }
-    if (entry.isDuplicate) {
-      return rubric["duplicate"] ?? 0;
-    }
-    if (entry.isNil || entry.isBusted) {
-      return -penaltyFor(entry);
-    }
+    if (entry.isNil || entry.isBusted) return -penaltyFor(entry);
 
     num base = 0;
     for (final r in rubric.entries) {
-      if (rubricApplies(r.key, entry)) base += r.value;
+      if (_keyApplies(r.key, entry)) base += r.value;
     }
     num mult = 1;
     for (final m in appliedMultipliers(entry)) {
@@ -1291,16 +1286,6 @@ class _ScoringConfig {
         "Invalid contact: blank call sign or a QSO with yourself. Not scored.",
       );
     }
-    if (!entry.inWindow) {
-      final num override = rubric["outOfWindow"] ?? 0;
-      return _EntryScoreBreakdown.skipped(
-        override > 0
-            ? "Out of window. The rubric's `outOfWindow` entry awards "
-                "${_formatScore(override)} pt to out-of-window contacts."
-            : "Contact falls outside the contest window (including tolerance). "
-                "No rubric or multiplier is applied.",
-      );
-    }
     if (entry.isDuplicate) {
       final num override = rubric["duplicate"] ?? 0;
       return _EntryScoreBreakdown.skipped(
@@ -1309,6 +1294,16 @@ class _ScoringConfig {
                 "${_formatScore(override)} pt to duplicates."
             : "Duplicate contact — an earlier QSO with the same station, "
                 "band and mode group already counted. Duplicates score 0.",
+      );
+    }
+    if (!entry.inWindow) {
+      final num override = rubric["outOfWindow"] ?? 0;
+      return _EntryScoreBreakdown.skipped(
+        override > 0
+            ? "Out of window. The rubric's `outOfWindow` entry awards "
+                "${_formatScore(override)} pt to out-of-window contacts."
+            : "Contact falls outside the contest window (including tolerance). "
+                "No rubric or multiplier is applied.",
       );
     }
 
@@ -1327,7 +1322,7 @@ class _ScoringConfig {
 
     final rubricItems = <MapEntry<String, num>>[];
     for (final r in rubric.entries) {
-      if (rubricApplies(r.key, entry)) rubricItems.add(r);
+      if (_keyApplies(r.key, entry)) rubricItems.add(r);
     }
     final multiplierItems = appliedMultipliers(entry);
 
@@ -1343,76 +1338,6 @@ class _ScoringConfig {
     );
   }
 
-  bool rubricApplies(String key, _Entry entry) {
-    final k = key.toLowerCase();
-
-    if (k == "confirmed") return entry.counted && entry.confirmed;
-    if (k == "unconfirmed") return entry.counted && !entry.confirmed;
-    if (k == "duplicate") return entry.isDuplicate;
-    if (k == "outofwindow") return !entry.inWindow;
-
-    if (k.startsWith("band:")) {
-      return entry.bandKey == k.substring(5).trim();
-    }
-    if (k.startsWith("mode:")) {
-      return entry.modeCanon.toLowerCase() == k.substring(5).trim();
-    }
-
-    if (k == "qrp") return entry.resolvedPowerTag == "qrp";
-    if (k == "qro") return entry.resolvedPowerTag == "qro";
-
-    if (k == "portable") return entry.resolvedStationClass == "portable";
-    if (k == "mobile") return entry.resolvedStationClass == "mobile";
-    if (k == "field") return entry.resolvedStationClass == "field";
-
-    return false;
-  }
-
-  bool multiplierApplies(String key, _Entry entry) {
-    switch (key) {
-      case "outOfCountry":
-        return entry.outOfCountry;
-      case "sameCountry":
-        return entry.sameCountry;
-      case "outOfContinent":
-        return entry.outOfContinent;
-      case "sameContinent":
-        return entry.sameContinent;
-      case "outOfRegion":
-        return entry.outOfRegion;
-      case "sameRegion":
-        return entry.sameRegion;
-      case "outOfGridSquare":
-        return entry.outOfGridSquare;
-      case "dxccEntity":
-        return entry.outOfDXCC;
-      case "cqZone":
-        return entry.outOfCQZone;
-      case "ituZone":
-        return entry.outOfITUZone;
-
-      case "uniqueCallSign":
-        return entry.uniqueCallSign;
-      case "uniqueBand":
-        return entry.uniqueBand;
-      case "uniqueMode":
-        return entry.uniqueMode;
-      case "uniquePrefix":
-        return entry.newPrefix;
-      case "uniqueState":
-        return entry.newState;
-      case "uniqueProvince":
-        return entry.newProvince;
-      case "uniqueZone":
-        return entry.newZone;
-      case "uniqueDXCC":
-        return entry.newDXCC;
-      case "uniqueGridSquare":
-        return entry.newGridSquare;
-    }
-    return false;
-  }
-
   Map<String, int> rubricTriggerCounts(List<_Entry> entries) {
     final counts = {for (final k in rubric.keys) k: 0};
     void bump(String k) {
@@ -1421,18 +1346,8 @@ class _ScoringConfig {
 
     for (final e in entries) {
       if (e.invalidCall) continue;
-      if (!e.inWindow) {
-        bump("outOfWindow");
-        continue;
-      }
-      if (e.isDuplicate) {
-        bump("duplicate");
-        continue;
-      }
-      if (!e.counted) continue; // NIL / busted
       for (final key in rubric.keys) {
-        if (key == "duplicate" || key == "outOfWindow") continue;
-        if (rubricApplies(key, e)) bump(key);
+        if (_keyApplies(key, e)) bump(key);
       }
     }
     return counts;
@@ -1450,32 +1365,157 @@ class _ScoringConfig {
   }
 
   /// Best-case base points for one scoring contact, respecting which
-  /// rubric groups are mutually exclusive.
+  /// groups are mutually exclusive.
   num get maxBasePerContact {
     num group(Iterable<String> keys) =>
         _maxOf(keys.where(rubric.containsKey).map((k) => rubric[k]!));
-    return group(["confirmed", "unconfirmed"]) +
-        group(rubric.keys.where((k) => k.startsWith("band:"))) +
-        group(rubric.keys.where((k) => k.startsWith("mode:"))) +
-        group(["qrp", "qro"]) +
-        group(["portable", "mobile", "field"]);
+
+    num sum = 0;
+    sum += group(["confirmed", "unconfirmed"]);
+    sum += group(rubric.keys.where((k) => k.startsWith("band:")));
+    sum += group(rubric.keys.where((k) => k.startsWith("mode:")));
+    sum += group(["qrp", "qro"]);
+    sum += group(["mobile", "stationary"]);
+    sum += group(["outOfCountry", "sameCountry"]);
+    sum += group(["outOfContinent", "sameContinent"]);
+    sum += group(["outOfRegion", "sameRegion"]);
+
+    // Non-mutually-exclusive keys stack.
+    for (final key in rubric.keys) {
+      if (key == "confirmed" ||
+          key == "unconfirmed" ||
+          key == "qrp" ||
+          key == "qro" ||
+          key == "mobile" ||
+          key == "stationary" ||
+          key == "outOfCountry" ||
+          key == "sameCountry" ||
+          key == "outOfContinent" ||
+          key == "sameContinent" ||
+          key == "outOfRegion" ||
+          key == "sameRegion" ||
+          key == "duplicate" ||
+          key == "outOfWindow" ||
+          key.startsWith("band:") ||
+          key.startsWith("mode:")) {
+        continue;
+      }
+      sum += rubric[key]!;
+    }
+    return sum;
   }
 
-  /// Best-case multiplier product: the single best geographic tier, and no
-  /// multipliers that can never fire.
+  /// Best-case multiplier product for one scoring contact: only the single
+  /// best geographic tier and one value per mutually-exclusive group.
   num get maxMultiplierPerContact {
     num product = 1;
-    final geo = _maxOf(
-      _geographicKeys.where(multipliers.containsKey).map((k) => multipliers[k]!),
-    );
+
+    num bestOf(Iterable<String> keys) =>
+        _maxOf(keys.where(multipliers.containsKey).map((k) => multipliers[k]!));
+
+    final geo = bestOf(_geographicKeys);
     if (geo > 1) product *= geo;
+
+    final band = bestOf(multipliers.keys.where((k) => k.startsWith("band:")));
+    if (band > 1) product *= band;
+
+    final mode = bestOf(multipliers.keys.where((k) => k.startsWith("mode:")));
+    if (mode > 1) product *= mode;
+
+    final conf = bestOf(["confirmed", "unconfirmed"]);
+    if (conf > 1) product *= conf;
+
+    final power = bestOf(["qrp", "qro"]);
+    if (power > 1) product *= power;
+
+    final station = bestOf(["mobile", "stationary"]);
+    if (station > 1) product *= station;
+
     for (final e in multipliers.entries) {
       if (_geographicKeys.contains(e.key)) continue;
-      if (_multiplierStatusOf(e.key) == _SupportStatus.unsupported) continue;
+      if (e.key.startsWith("band:")) continue;
+      if (e.key.startsWith("mode:")) continue;
+      if (e.key == "confirmed" ||
+          e.key == "unconfirmed" ||
+          e.key == "qrp" ||
+          e.key == "qro" ||
+          e.key == "mobile" ||
+          e.key == "stationary") {
+        continue;
+      }
       if (e.value > 1) product *= e.value;
     }
+
     return product;
   }
+}
+
+/// The single source of truth for whether a catalog key applies to a given
+/// entry. Used by rubric scoring, multiplier scoring, and trigger counts.
+bool _keyApplies(String key, _Entry entry) {
+  final k = key.toLowerCase();
+
+  // Special states — don't require `counted` (that's what makes them special).
+  if (k == "duplicate") return entry.isDuplicate;
+  if (k == "outofwindow") return !entry.inWindow;
+  if (k == "confirmed") return entry.counted && entry.confirmed;
+  if (k == "unconfirmed") return entry.counted && !entry.confirmed;
+
+  // Every other key only applies to a fully-valid, in-window, non-dupe QSO.
+  if (!entry.counted) return false;
+
+  if (k.startsWith("band:")) {
+    return entry.bandKey == k.substring(5).trim();
+  }
+  if (k.startsWith("mode:")) {
+    // Exact mode match — USB ≠ SSB — matching the entry page's picker.
+    return entry.mode.toLowerCase().trim() == k.substring(5).trim();
+  }
+
+  if (k == "qrp") return entry.resolvedPowerTag == "qrp";
+  if (k == "qro") return entry.resolvedPowerTag == "qro";
+  if (k == "mobile") return entry.resolvedStationType == "mobile";
+  if (k == "stationary") return entry.resolvedStationType == "stationary";
+
+  switch (k) {
+    case "outofcountry":
+      return entry.outOfCountry;
+    case "samecountry":
+      return entry.sameCountry;
+    case "outofcontinent":
+      return entry.outOfContinent;
+    case "samecontinent":
+      return entry.sameContinent;
+    case "outofregion":
+      return entry.outOfRegion;
+    case "sameregion":
+      return entry.sameRegion;
+    case "dxccentity":
+      return entry.outOfDXCC;
+    case "cqzone":
+      return entry.outOfCQZone;
+    case "ituzone":
+      return entry.outOfITUZone;
+
+    case "uniquecallsign":
+      return entry.uniqueCallSign;
+    case "uniqueband":
+      return entry.uniqueBand;
+    case "uniquemode":
+      return entry.uniqueMode;
+    case "uniqueprefix":
+      return entry.newPrefix;
+    case "uniquestate":
+      return entry.newState;
+    case "uniqueprovince":
+      return entry.newProvince;
+    case "uniquezone":
+      return entry.newZone;
+    case "uniquedxcc":
+      return entry.newDXCC;
+  }
+
+  return false;
 }
 
 class _ContestAnalysis {
@@ -1523,7 +1563,7 @@ class _ContestAnalysis {
           mode: (rawEntry["mode"] ?? "").toString().trim(),
           frequency: _formatFrequency(rawEntry["frequency"]),
           power: _asString(rawEntry["power"]),
-          stationClass: _asString(rawEntry["stationClass"]),
+          stationType: _asString(rawEntry["stationType"]),
           gridSquare: _asString(rawEntry["gridSquare"]),
           state: _asString(rawEntry["state"]),
           country: _asString(rawEntry["country"]),
@@ -1532,7 +1572,17 @@ class _ContestAnalysis {
           ituZone: _asString(rawEntry["ituZone"]),
         );
 
-        entry.workedInfo = _inferCallInfo(workedCallSign);
+        // Prefer the entry's explicit country if set; fall back to inference.
+        final inferred = _inferCallInfo(workedCallSign);
+        entry.workedInfo = _CallInfo(
+          country: entry.country ?? inferred.country,
+          continent: inferred.continent,
+          dxcc: inferred.dxcc,
+          prefix: inferred.prefix,
+          state: entry.state ?? inferred.state,
+          cqZone: entry.cqZone ?? inferred.cqZone,
+          ituZone: entry.ituZone ?? inferred.ituZone,
+        );
         entry.ownerInfo = _inferCallInfo(callSign);
         entry.inWindow = !whenUtc.isBefore(windowStart) &&
             !whenUtc.isAfter(windowEnd) &&
@@ -1555,7 +1605,6 @@ class _ContestAnalysis {
     }
 
     // 3. Cross-check logs.
-    //    Index: logging station -> worked station -> its eligible entries.
     final byOwner = <String, Map<String, List<_Entry>>>{};
     for (final c in contestants) {
       final byWorked =
@@ -1596,8 +1645,7 @@ class _ContestAnalysis {
       p.b.confirmed = true;
     }
 
-    // 3b. Classify what's left: busted call, NIL, or unchecked (the worked
-    //     station sent no log, so the QSO is accepted but unverified).
+    // 3b. Classify what's left.
     final logKeys = byOwner.keys.toSet();
     for (final c in contestants) {
       for (final e in c.entries) {
@@ -1804,7 +1852,7 @@ String _wpxPrefix(String call) {
   return m?.group(0) ?? "";
 }
 
-/// USB/LSB are the same mode as SSB for contest purposes.
+/// USB/LSB are the same mode as SSB for uniqueness tracking.
 String _canonicalMode(String mode) {
   final m = mode.toUpperCase().trim();
   if (m == "USB" || m == "LSB") return "SSB";
@@ -1915,7 +1963,6 @@ _CallInfo _inferCallInfo(String raw) {
     );
   }
 
-  // US (was matching A4/A6/A7... as United States)
   if (RegExp(r'^(?:[KNW][A-Z]?|A[A-L])[0-9]').hasMatch(cs)) {
     return const _CallInfo(
       country: "United States",
@@ -1978,7 +2025,6 @@ _CallInfo _inferCallInfo(String raw) {
       prefix: prefix,
     );
   }
-  // Japan (was matching J3, J6, 7X, 8A...)
   if (RegExp(r'^(?:J[A-S]|[78][J-N])').hasMatch(prefix)) {
     return _CallInfo(
       country: "Japan",
@@ -2057,7 +2103,6 @@ _CallInfo _inferCallInfo(String raw) {
       prefix: prefix,
     );
   }
-  // Russia (was matching Ukraine/Kazakhstan/Uzbekistan U*)
   if (RegExp(r'^(?:R[A-Z0-9]|U[A-I])').hasMatch(prefix)) {
     return _CallInfo(
       country: "Russia",
